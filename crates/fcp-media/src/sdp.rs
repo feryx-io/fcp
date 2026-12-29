@@ -1696,6 +1696,41 @@ fn plain_protocol(protocol: &str) -> String {
     }
 }
 
+/// An offer with its SDES keys taken out: every `a=crypto` line gone and
+/// each `RTP/SAVP(F)` section's profile made `RTP/AVP(F)`, the rest as
+/// written. For a phone's offer that came over UDP or plain TCP, where the
+/// key was readable by anyone on the path: it is answered with plain RTP
+/// rather than keyed in the clear (`docs/NAT_AND_TLS.md` §3.2, T2b).
+/// `None` when the offer named no key.
+pub fn without_sdes(sdp_body: &str) -> Option<String> {
+    let mut changed = false;
+    let mut out = String::with_capacity(sdp_body.len());
+    for line in sdp_body.split_inclusive('\n') {
+        let content = line.trim_end_matches(['\r', '\n']);
+        let ending = &line[content.len()..];
+        if content.trim_start().starts_with("a=crypto:") {
+            changed = true;
+            continue;
+        }
+        if let Some(rest) = content.strip_prefix("m=") {
+            let mut fields: Vec<&str> = rest.split(' ').collect();
+            if fields.len() > 2 {
+                let plain = plain_protocol(fields[2]);
+                if plain != fields[2] {
+                    changed = true;
+                    out.push_str("m=");
+                    fields[2] = &plain;
+                    out.push_str(&fields.join(" "));
+                    out.push_str(ending);
+                    continue;
+                }
+            }
+        }
+        out.push_str(line);
+    }
+    changed.then_some(out)
+}
+
 /// The node's SDES keys for the sections of an SDP it sends a leg, one
 /// per section: `None` sends that section plain.
 #[derive(Debug, Clone, Copy, Default)]
@@ -4057,6 +4092,33 @@ a=rtpmap:0 PCMU/8000
 
     /// An encrypted caller's offer, sent on to a leg the node does not key:
     /// plain RTP, and the caller's key nowhere in it.
+    #[test]
+    fn an_offer_keyed_in_the_clear_loses_its_keys() {
+        let offer = "v=0\r\n\
+                     o=- 1 1 IN IP4 192.168.1.100\r\n\
+                     s=-\r\n\
+                     c=IN IP4 192.168.1.100\r\n\
+                     t=0 0\r\n\
+                     m=audio 10000 RTP/SAVP 0 101\r\n\
+                     a=rtpmap:0 PCMU/8000\r\n\
+                     a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:WVNfX19zZW1jdGwgKCkgewkyMjA7fQp9CnVubGVz\r\n\
+                     m=video 10002 RTP/SAVPF 96\r\n\
+                     a=rtpmap:96 VP8/90000\r\n\
+                     a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:WVNfX19zZW1jdGwgKCkgewkyMjA7fQp9CnVubGVz\r\n";
+        let plain = without_sdes(offer).expect("it named keys");
+        assert!(plain.contains("m=audio 10000 RTP/AVP 0 101\r\n"), "{plain}");
+        assert!(plain.contains("m=video 10002 RTP/AVPF 96\r\n"), "{plain}");
+        assert!(!plain.contains("a=crypto"), "{plain}");
+        assert!(plain.contains("a=rtpmap:96 VP8/90000\r\n"), "{plain}");
+        assert!(parse_sdes_crypto(&plain).is_empty());
+        // Best-effort SRTP, a key on a plain profile: the key goes.
+        let best_effort = offer.replace("RTP/SAVP 0", "RTP/AVP 0");
+        assert!(!without_sdes(&best_effort).unwrap().contains("a=crypto"));
+        // Nothing to take out.
+        let none = "v=0\r\nm=audio 10000 RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\n";
+        assert_eq!(without_sdes(none), None);
+    }
+
     #[test]
     fn an_unkeyed_anchored_leg_is_plain_and_carries_no_key() {
         let original = "v=0\r\n\

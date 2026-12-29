@@ -317,6 +317,26 @@ ALG on and off, and the VVX over TLS.
     desk phone the CA.
   - `[api.provisioning] ca_file`, set by the compose and site seeds to
     their own `ca.crt`, is handed to apps over TLS as `ca_pem`.
+- T2b done (v0.25.900): SDES never keyed over UDP for phones.
+  - A phone's offer over UDP or plain TCP that names SDES keys
+    (`a=crypto`) is answered with plain RTP: the keys are taken out of
+    the offer before the node reads it (`fcp_media::sdp::without_sdes`),
+    the `RTP/SAVP(F)` profile made `RTP/AVP(F)`, and the call goes on
+    rather than being refused 488. The node says so in its log ("A phone
+    offered SDES keys in the clear").
+  - A phone is what is not a trunk (a carrier's or a site's), a trusted
+    edge, or one of the node's own legs; those keep their SRTP as before,
+    whatever they arrive on.
+  - A re-INVITE over UDP or TCP naming keys for a leg that was not keyed
+    at the start is taken the same way; a leg keyed then (a TLS phone, a
+    trunk) keeps its key.
+  - A phone that requires SRTP must register over TLS: over UDP it is
+    now answered in the clear and will end the call itself.
+  - A multipart offer (an SDP with a PIDF-LO) is taken as before.
+  - Proved by `srtp.rs`
+    `a_phone_offering_a_key_over_udp_is_answered_in_the_clear`; the tests
+    of the node's keying (`calls.rs`, `calling.rs`, `srtp.rs`) moved their
+    encrypted phones to TLS.
 
 ### Phase A1: Anvil (anvil, siphon-rs)
 - Transport applied to URIs; the registrar's connection kept and

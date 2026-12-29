@@ -7,9 +7,10 @@
 
 use fcp_core::storage::{LineBindingStore, PhoneNumberStore, VoicemailStore};
 use fcp_core::{CallTarget, CallingSettings, CallingStore};
+use fcp_testkit::certs::ClusterCa;
 use fcp_testkit::media::allocate_rtp_range;
 use fcp_testkit::seed::SeededUser;
-use fcp_testkit::smoke::loopback;
+use fcp_testkit::smoke::{loopback, toml_path};
 use fcp_testkit::{free_port, Phone, PhoneEvent, Seed, Service, TestDatabase};
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
@@ -30,6 +31,10 @@ struct Stack {
     db: Option<TestDatabase>,
     seed: Seed,
     sip: SocketAddr,
+    /// The same node's TLS listener, and the CA its certificate is from:
+    /// a phone offers SDES keys only over TLS (`docs/NAT_AND_TLS.md` T2b).
+    tls: SocketAddr,
+    ca: std::path::PathBuf,
     http: u16,
     /// Where the voicemail server would be: a testkit phone answers here.
     voicemail: SocketAddr,
@@ -52,10 +57,13 @@ impl Stack {
         let db = TestDatabase::create().await?;
         let seed = Seed::new(db.url(), REALM).await;
         let sip_port = free_port();
+        let sips_port = free_port();
         let http = free_port();
         let voicemail_port = free_port();
         let rtp_start = allocate_rtp_range(40);
         let dir = tempfile::tempdir().expect("tempdir");
+        let ca = ClusterCa::new(dir.path());
+        let cert = ca.node("e2e-calling");
         let config = format!(
             r#"
 [service]
@@ -64,6 +72,9 @@ node_id = "e2e-calling"
 [sip]
 udp_bind = "127.0.0.1:{sip_port}"
 tcp_bind = "127.0.0.1:{sip_port}"
+sips_bind = "127.0.0.1:{sips_port}"
+tls_cert_path = "{cert_path}"
+tls_key_path = "{key_path}"
 local_ip = "127.0.0.1"
 
 [registrar]
@@ -102,6 +113,8 @@ format = "compact"
 {extra}
 "#,
             db = db.url(),
+            cert_path = toml_path(&cert.cert_path),
+            key_path = toml_path(&cert.key_path),
             rtp_end = rtp_start + 40,
             dir = dir.path().display(),
         );
@@ -112,6 +125,8 @@ format = "compact"
             db: Some(db),
             seed,
             sip: SocketAddr::from(([127, 0, 0, 1], sip_port)),
+            tls: SocketAddr::from(([127, 0, 0, 1], sips_port)),
+            ca: ca.ca_path.clone(),
             http,
             voicemail: SocketAddr::from(([127, 0, 0, 1], voicemail_port)),
             _dir: dir,
@@ -122,6 +137,16 @@ format = "compact"
         let phone = Phone::new(&user.username, &user.password, REALM, self.sip)
             .await
             .expect("phone binds");
+        assert_eq!(phone.register().await.unwrap(), 200);
+        phone
+    }
+
+    /// `user`'s phone over TLS, registered: one that may offer SDES
+    /// (`docs/NAT_AND_TLS.md` T2b).
+    async fn tls_phone(&self, user: &SeededUser) -> Phone {
+        let phone = Phone::new_tls(&user.username, &user.password, REALM, self.tls, &self.ca)
+            .await
+            .expect("phone connects");
         assert_eq!(phone.register().await.unwrap(), 200);
         phone
     }
@@ -1885,7 +1910,9 @@ async fn the_node_lists_sends_on_and_hangs_up_parked_calls() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_plain_phone_taking_an_encrypted_side_is_heard() {
     let stack = stack_or_skip!();
-    let [(_, alice), (bob, bob_phone), (carol, carol_phone)] = three_phones(&stack).await;
+    let [(alice_user, _), (bob, bob_phone), (carol, carol_phone)] = three_phones(&stack).await;
+    // Encrypted over TLS: a key offered over UDP is not taken (T2b).
+    let alice = stack.tls_phone(&alice_user).await;
     let alice_call = alice
         .call_offering_srtp(
             &bob.extension,
@@ -1934,7 +1961,9 @@ async fn a_plain_phone_taking_an_encrypted_side_is_heard() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_encrypted_phone_taking_over_a_call_is_answered_encrypted() {
     let stack = stack_or_skip!();
-    let [(_, alice), (bob, bob_phone), (_carol, carol_phone)] = three_phones(&stack).await;
+    let [(_, alice), (bob, bob_phone), (carol, _)] = three_phones(&stack).await;
+    // Encrypted over TLS: a key offered over UDP is not taken (T2b).
+    let carol_phone = stack.tls_phone(&carol).await;
     let (alice_call, bob_call) = answered(&stack, &alice, &bob, &bob_phone).await;
 
     let key = "WVNfX19zZW1jdGwgKCkgewkyMjA7fQp9CnVubGVz";
