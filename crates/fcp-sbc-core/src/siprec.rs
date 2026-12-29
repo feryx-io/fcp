@@ -171,6 +171,7 @@ mod tests {
             enabled: true,
             priority: 1,
             required: false,
+            srtp: Default::default(),
         }]
     }
 
@@ -222,6 +223,7 @@ mod tests {
                 enabled: true,
                 priority: 1,
                 required: false,
+                srtp: Default::default(),
             }],
             rules: vec![],
             ..Default::default()
@@ -239,6 +241,7 @@ mod tests {
                 enabled: false,
                 priority: 1,
                 required: false,
+                srtp: Default::default(),
             }],
             rules: vec![],
             ..Default::default()
@@ -269,6 +272,7 @@ mod tests {
                 enabled: true,
                 priority: 1,
                 required: false,
+                srtp: Default::default(),
             }],
             rules: vec![],
             ..Default::default()
@@ -287,6 +291,7 @@ mod tests {
                 enabled: true,
                 priority: 1,
                 required: false,
+                srtp: Default::default(),
             }],
             rules: vec![],
             ..Default::default()
@@ -305,6 +310,7 @@ mod tests {
                 enabled: true,
                 priority: 1,
                 required: false,
+                srtp: Default::default(),
             }],
             rules: vec![],
             ..Default::default()
@@ -532,6 +538,7 @@ mod tests {
             enabled: true,
             priority: 2,
             required: false,
+            srtp: Default::default(),
         };
         let cfg = SiprecConfig {
             policy: RecordingPolicy::All,

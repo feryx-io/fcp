@@ -28,10 +28,33 @@ pub struct ForkedLeg {
 }
 
 /// Where a fork sends, from the server's answer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ForkDestination {
     pub rtp: SocketAddr,
     pub rtcp: Option<SocketAddr>,
+    /// The fork's own SRTP key (the one its `a=crypto` offered), when it
+    /// sends SRTP (`docs/SIPREC.md` §2.2).
+    pub srtp: Option<forge_rtp::srtp::SrtpKeyMaterial>,
+}
+
+/// What a leg sends now: a transfer can change it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegCodec {
+    pub leg: MediaLeg,
+    pub payload_type: u8,
+    pub rtpmap: String,
+    pub clock_rate: u32,
+    pub telephone_event: u8,
+}
+
+impl ForkedLeg {
+    /// Take what the leg sends now.
+    pub fn take_codec(&mut self, codec: &LegCodec) {
+        self.payload_type = codec.payload_type;
+        self.rtpmap = codec.rtpmap.clone();
+        self.clock_rate = codec.clock_rate;
+        self.telephone_event = codec.telephone_event;
+    }
 }
 
 /// What a fork has sent.

@@ -80,7 +80,7 @@ pub struct CallManager {
     /// Told whenever a call's held leg changes (`docs/ENTERPRISE_CALLING.md`
     /// §3.3): what plays and stops hold music, whichever path held or
     /// released the leg. Set once, after the manager is shared.
-    on_hold_changed: std::sync::OnceLock<OnHoldChanged>,
+    on_hold_changed: Arc<std::sync::RwLock<Vec<OnHoldChanged>>>,
 
     /// Told the media session of a call that ends never answered: a call
     /// refused before anything rang (480, busy, a carrier's 403) holds a
@@ -127,7 +127,7 @@ impl CallManager {
             cdr: None,
             region: None,
             on_ended: None,
-            on_hold_changed: std::sync::OnceLock::new(),
+            on_hold_changed: Arc::default(),
             on_unanswered_media: std::sync::OnceLock::new(),
             on_flow_call_ended: std::sync::OnceLock::new(),
             on_parties_changed: Arc::default(),
@@ -150,7 +150,7 @@ impl CallManager {
             cdr: Some(cdr),
             region: None,
             on_ended: None,
-            on_hold_changed: std::sync::OnceLock::new(),
+            on_hold_changed: Arc::default(),
             on_unanswered_media: std::sync::OnceLock::new(),
             on_flow_call_ended: std::sync::OnceLock::new(),
             on_parties_changed: Arc::default(),
@@ -210,7 +210,7 @@ impl CallManager {
             cdr: Some(cdr),
             region: None,
             on_ended: None,
-            on_hold_changed: std::sync::OnceLock::new(),
+            on_hold_changed: Arc::default(),
             on_unanswered_media: std::sync::OnceLock::new(),
             on_flow_call_ended: std::sync::OnceLock::new(),
             on_parties_changed: Arc::default(),
@@ -230,7 +230,7 @@ impl CallManager {
             cdr: None,
             region: None,
             on_ended: None,
-            on_hold_changed: std::sync::OnceLock::new(),
+            on_hold_changed: Arc::default(),
             on_unanswered_media: std::sync::OnceLock::new(),
             on_flow_call_ended: std::sync::OnceLock::new(),
             on_parties_changed: Arc::default(),
@@ -295,10 +295,13 @@ impl CallManager {
         let _ = self.on_appearance_changed.set(hook);
     }
 
-    /// Set what is told when a call's held leg changes; the first setting
-    /// stands.
+    /// Add what is told when a call's held leg changes: each hook added is
+    /// told, in the order added (hold music, a SIPREC session).
     pub fn set_on_hold_changed(&self, hook: OnHoldChanged) {
-        let _ = self.on_hold_changed.set(hook);
+        self.on_hold_changed
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(hook);
     }
 
     /// Set what ends the media session of a call that ends unanswered:
@@ -680,7 +683,12 @@ impl CallManager {
         let new_held = entry.held;
         let updated_call = entry.value().clone();
         if old_held != new_held {
-            if let Some(hook) = self.on_hold_changed.get() {
+            for hook in self
+                .on_hold_changed
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+            {
                 hook(*call_id, new_held);
             }
         }

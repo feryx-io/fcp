@@ -130,6 +130,9 @@ tcp_bind = "127.0.0.1:{sip_port}"
 sips_bind = "127.0.0.1:{sips_port}"
 tls_cert_path = "{cert_path}"
 tls_key_path = "{key_path}"
+# The test CA: a recording server over TLS shows this node's own
+# certificate (docs/SIPREC.md §2.2).
+tls_ca_path = "{ca_path}"
 {local_ip}
 # Every phone here is 127.0.0.1, one source to the per-source limit: forty
 # calls back to back went over it and lost a 200 (sipp.rs tests the limit).
@@ -173,6 +176,7 @@ format = "compact"
             db = db.url(),
             cert_path = toml_path(&cert.cert_path),
             key_path = toml_path(&cert.key_path),
+            ca_path = toml_path(&ca.ca_path),
             rtp_end = rtp_start + rtp_ports,
             dir = dir.path().display(),
             registrar = registrar,
@@ -5224,5 +5228,296 @@ async fn a_node_offers_only_its_own_codecs() {
         stack.fail(&why, &alice_phone).await;
     }
     assert_eq!(alice_call.hangup().await.unwrap(), 200);
+    stack.finish().await;
+}
+
+/// The certificate and key this stack's node shows over TLS: signed by the
+/// CA the node trusts, for 127.0.0.1, so a stand-in server can show them.
+fn tls_identity(stack: &Stack) -> (std::path::PathBuf, std::path::PathBuf) {
+    let dir = stack._dir.path();
+    (
+        dir.join("e2e-call-manager.crt"),
+        dir.join("e2e-call-manager.key"),
+    )
+}
+
+/// A held call's recording server is told (`docs/SIPREC.md` §2): a
+/// re-INVITE with both streams `inactive`, and nothing sent while held, so
+/// the server does not take the quiet for lost media; resumed, the streams
+/// are `sendonly` again and the server hears the call.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_held_call_s_recording_server_is_told_and_sent_nothing_until_resumed() {
+    use fcp_testkit::siprec::StandInSrs;
+
+    let stack = stack_or_skip!();
+    let srs = StandInSrs::start().await.unwrap();
+    stack.seed.recording_server("srs", &srs.uri(), 10).await;
+    let call = an_answered_call(&stack).await;
+    let (code, started) = stack
+        .post(
+            &format!("/calls/{}/recording/start", call.call_id),
+            TO_SIPREC,
+        )
+        .await;
+    assert_eq!(code, 200, "{started}");
+    let session = srs.session(0, SOON).await.unwrap();
+
+    assert_eq!(call.bob.hold().await.unwrap(), 200);
+    let Some(held) = srs.reoffer(0, 0, SOON).await else {
+        stack
+            .fail(
+                "the recording server was not told of the hold",
+                &call._phones.0,
+            )
+            .await;
+    };
+    assert_eq!(
+        held.direction("1").as_deref(),
+        Some("inactive"),
+        "{}",
+        held.sdp
+    );
+    assert_eq!(
+        held.direction("2").as_deref(),
+        Some("inactive"),
+        "{}",
+        held.sdp
+    );
+    assert!(held.metadata.is_none());
+    // Nothing reaches the server while the call is held.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let quiet = {
+        let s = session.lock().await;
+        (
+            s.stream("1").packets_received(),
+            s.stream("2").packets_received(),
+        )
+    };
+    call.alice.media().play_tone(440.0, 1000);
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    {
+        let s = session.lock().await;
+        assert_eq!(
+            (
+                s.stream("1").packets_received(),
+                s.stream("2").packets_received()
+            ),
+            quiet,
+            "the server was sent media while the call was held"
+        );
+    }
+
+    assert_eq!(call.bob.resume().await.unwrap(), 200);
+    let resumed = srs.reoffer(0, 1, SOON).await.expect("told of the resume");
+    assert_eq!(
+        resumed.direction("1").as_deref(),
+        Some("sendonly"),
+        "{}",
+        resumed.sdp
+    );
+    assert_eq!(
+        resumed.direction("2").as_deref(),
+        Some("sendonly"),
+        "{}",
+        resumed.sdp
+    );
+    call.alice.media().play_tone(440.0, 2000);
+    assert!(
+        session.lock().await.stream("1").heard(440, SOON).await,
+        "the server does not hear the call once resumed"
+    );
+    assert_eq!(srs.sessions(), 1);
+
+    assert_eq!(call.alice.hangup().await.unwrap(), 200);
+    assert!(srs.ended(0, SOON).await);
+    stack.finish().await;
+}
+
+/// A transfer keeps the recording (`docs/SIPREC.md` §2): the same session
+/// goes on, the server is sent a partial update — the party who left and
+/// the one who joined with their stream — and hears the new party on the
+/// leg's stream.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_transfer_keeps_the_recording_and_tells_the_server_who_joined() {
+    use fcp_testkit::siprec::StandInSrs;
+
+    let stack = stack_or_skip!();
+    let srs = StandInSrs::start().await.unwrap();
+    stack.seed.recording_server("srs", &srs.uri(), 10).await;
+    let (_alice, alice_phone, bob, bob_phone) = two_phones(&stack).await;
+    let carol = stack.seed.user("carol", "carol-pw", "1003").await;
+    let carol_phone = stack.phone(&carol).await;
+    assert_eq!(carol_phone.register().await.unwrap(), 200);
+    let call = answered_between(&stack, alice_phone, &bob, bob_phone).await;
+    let (code, started) = stack
+        .post(
+            &format!("/calls/{}/recording/start", call.call_id),
+            TO_SIPREC,
+        )
+        .await;
+    assert_eq!(code, 200, "{started}");
+    let session = srs.session(0, SOON).await.unwrap();
+    let callee_before = {
+        let s = session.lock().await;
+        let stream = s
+            .metadata
+            .streams
+            .iter()
+            .find(|st| st.label == "2")
+            .expect("stream 2")
+            .id
+            .clone();
+        s.metadata
+            .participant_streams
+            .iter()
+            .find(|p| p.send.contains(&stream))
+            .expect("the callee sends stream 2")
+            .participant_id
+            .clone()
+    };
+
+    // Bob transfers Alice to Carol, as a phone does: hold, then REFER.
+    assert_eq!(call.bob.hold().await.unwrap(), 200);
+    let refer_to = format!("sip:{}@{}", carol.extension, stack.sip);
+    assert_eq!(call.bob.refer(&refer_to).await.unwrap(), 202);
+    let Some(at_carol) = carol_phone.incoming(SOON).await else {
+        stack
+            .fail(
+                "Carol's phone did not ring for the transfer",
+                &call._phones.1,
+            )
+            .await;
+    };
+    let carol_call = at_carol.answer().await.unwrap();
+
+    // The server is told who joined, in the same session.
+    let deadline = std::time::Instant::now() + SOON;
+    let update = loop {
+        let found = session
+            .lock()
+            .await
+            .reoffers
+            .iter()
+            .find_map(|r| r.metadata.clone());
+        if let Some(update) = found {
+            break update;
+        }
+        if std::time::Instant::now() >= deadline {
+            stack
+                .fail(
+                    "the recording server was not told of the transfer",
+                    &call._phones.0,
+                )
+                .await;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let joined = update.participants.first().expect("the party who joined");
+    let aor = joined.aor.clone().unwrap_or_default();
+    assert!(
+        aor.contains("carol") || aor.contains("1003"),
+        "the update names {aor}"
+    );
+    let left = update
+        .participant_sessions
+        .iter()
+        .find(|p| p.participant_id == callee_before)
+        .expect("the update says Bob left");
+    assert!(left.disassociate_time.is_some());
+    assert_eq!(srs.sessions(), 1, "the transfer started another session");
+
+    // Carol is heard on the callee's stream, Alice still on hers.
+    carol_call.media().play_tone(660.0, 3000);
+    call.alice.media().play_tone(440.0, 3000);
+    let heard = {
+        let s = session.lock().await;
+        (
+            s.stream("2").heard(660, SOON).await,
+            s.stream("1").heard(440, SOON).await,
+        )
+    };
+    assert_eq!(
+        heard,
+        (true, true),
+        "the server's streams after the transfer"
+    );
+
+    assert_eq!(call.alice.hangup().await.unwrap(), 200);
+    assert!(srs.ended(0, SOON).await);
+    stack.finish().await;
+}
+
+/// To a server reached over TLS the streams are SRTP with keys the node
+/// made for the session (`docs/SIPREC.md` §2.2), and the server's stand-in
+/// hears the call only through those keys; a server that says
+/// `srtp = required` and is not reached over TLS is never sent the call.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_server_over_tls_is_sent_srtp_and_one_that_must_not_be_sent_plain_is_passed_over() {
+    use fcp_core::siprec::{RecordingServer, SiprecSrtp};
+    use fcp_testkit::siprec::StandInSrs;
+
+    let stack = stack_or_skip!();
+    let (cert, key) = tls_identity(&stack);
+    let secure = StandInSrs::start_tls(&cert, &key).await.unwrap();
+    let plain = StandInSrs::start().await.unwrap();
+    // First by priority, but over UDP: never sent anything.
+    stack
+        .seed
+        .recording_server_entry(RecordingServer {
+            name: "plain".into(),
+            uri: plain.uri(),
+            enabled: true,
+            priority: 10,
+            required: false,
+            srtp: SiprecSrtp::Required,
+        })
+        .await;
+    stack
+        .seed
+        .recording_server("secure", &secure.uri(), 20)
+        .await;
+    let call = an_answered_call(&stack).await;
+    let (code, started) = stack
+        .post(
+            &format!("/calls/{}/recording/start", call.call_id),
+            TO_SIPREC,
+        )
+        .await;
+    assert_eq!(code, 200, "{started}");
+    assert_eq!(
+        started["siprec"]["server"],
+        secure.uri().as_str(),
+        "{started}"
+    );
+    assert!(plain.received_of("INVITE").is_empty());
+
+    let Some(session) = secure.session(0, SOON).await else {
+        stack
+            .fail("the TLS server got no session", &call._phones.0)
+            .await;
+    };
+    {
+        let s = session.lock().await;
+        assert!(s.offer.contains("RTP/SAVP"), "{}", s.offer);
+        assert!(s.is_srtp("1") && s.is_srtp("2"), "{}", s.offer);
+    }
+    call.alice.media().play_tone(440.0, 3000);
+    call.bob.media().play_tone(880.0, 3000);
+    let s = session.lock().await;
+    let heard = (
+        s.stream("1").heard(440, SOON).await,
+        s.stream("2").heard(880, SOON).await,
+    );
+    let packets = (s.srtp_packets("1"), s.srtp_packets("2"));
+    drop(s);
+    assert_eq!(heard, (true, true), "SRTP packets {packets:?}");
+    assert_eq!(
+        (packets.0 .1, packets.1 .1),
+        (0, 0),
+        "packets that did not decrypt: {packets:?}"
+    );
+
+    assert_eq!(call.alice.hangup().await.unwrap(), 200);
+    assert!(secure.ended(0, SOON).await, "no BYE over TLS");
     stack.finish().await;
 }

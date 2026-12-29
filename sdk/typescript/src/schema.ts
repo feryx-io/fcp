@@ -16955,6 +16955,8 @@ export interface components {
                 priority: number;
                 /** @description A call recorded to SIPREC ends when no server takes it. */
                 required: boolean;
+                /** @description `auto`: SRTP over TLS, plain RTP otherwise. `required`: never plain. */
+                srtp: components["schemas"]["SiprecSrtp"];
                 /** Format: date-time */
                 created_at: string;
                 /** Format: date-time */
@@ -20431,6 +20433,7 @@ export interface components {
              *     closed). Default false: the call goes on unrecorded.
              */
             required?: boolean | null;
+            srtp?: components["schemas"]["SiprecSrtp"] | null;
         };
         /** @description A recording server as the API shows it. */
         SiprecServerResponse: {
@@ -20446,11 +20449,18 @@ export interface components {
             priority: number;
             /** @description A call recorded to SIPREC ends when no server takes it. */
             required: boolean;
+            /** @description `auto`: SRTP over TLS, plain RTP otherwise. `required`: never plain. */
+            srtp: components["schemas"]["SiprecSrtp"];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             updated_at: string;
         };
+        /**
+         * @description SRTP to a recording server (`docs/SIPREC.md` §2.2, Q6).
+         * @enum {string}
+         */
+        SiprecSrtp: "auto" | "required";
         /**
          * @description A site's settings as its link last saw them: the site's admin keeps them
          *     (`docs/CONFIGURATION_IN_DATABASE.md` §5); the cloud only shows them.

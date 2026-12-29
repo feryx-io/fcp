@@ -25,6 +25,8 @@ fcp-policy = { path = "../fcp-policy" }
 fcp-media = { path = "../fcp-media" }
 # RFC 7865 recording metadata for SIPREC (`siprec`).
 forge-siprec = { path = "../../external/forge-media/crates/forge-siprec" }
+# The forks' SRTP keys to a recording server.
+forge-rtp = { path = "../../external/forge-media/crates/forge-rtp" }
 fcp-events = { path = "../fcp-events" }
 fcp-push = { path = "../fcp-push" }
 fcp-flow = { path = "../fcp-flow" }

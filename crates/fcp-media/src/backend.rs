@@ -311,6 +311,21 @@ pub trait MediaBackend: Send + Sync {
         Ok(())
     }
 
+    /// Stop fork `fork` sending, or start it again (a held call,
+    /// `docs/SIPREC.md` §2); a resumed fork's stream goes on without a jump.
+    async fn pause_fork(&self, _call_id: &CallId, _fork: u64, _paused: bool) -> Result<()> {
+        Err(Error::Backend(
+            "this media backend does not fork".to_string(),
+        ))
+    }
+
+    /// What each leg sends now, A first.
+    async fn leg_codecs(&self, _call_id: &CallId) -> Result<Vec<crate::fork::LegCodec>> {
+        Err(Error::Backend(
+            "this media backend does not fork".to_string(),
+        ))
+    }
+
     /// As [`MediaBackend::play_file`], starting the file again at its end
     /// until stopped (hold music, `docs/ENTERPRISE_CALLING.md` §3.3).
     async fn play_file_looped(
@@ -1978,14 +1993,13 @@ pub mod embedded {
                 .map_err(|e| Error::Backend(format!("remove the supervisor: {e}")))
         }
 
-        async fn fork_legs(
+        async fn leg_codecs(
             &self,
             call_id: &fcp_core::CallId,
-        ) -> Result<Vec<crate::fork::ForkedLeg>> {
+        ) -> Result<Vec<crate::fork::LegCodec>> {
             let forge_session = self.forge_session(call_id)?;
-            let mut forks = Vec::with_capacity(2);
+            let mut codecs = Vec::with_capacity(2);
             for leg in [MediaLeg::A, MediaLeg::B] {
-                let label = forge_leg(leg);
                 let codec = match leg {
                     MediaLeg::A => forge_session
                         .participant_a()
@@ -2004,12 +2018,30 @@ pub mod embedded {
                     MediaLeg::A => forge_session.telephone_event_pt_a(),
                     MediaLeg::B => forge_session.telephone_event_pt_b(),
                 };
-                let (fork, ports) = match forge_session.add_fork(label).await {
+                codecs.push(crate::fork::LegCodec {
+                    leg,
+                    payload_type: codec.payload_type,
+                    rtpmap: crate::fork::rtpmap(codec.codec, codec.clock_rate),
+                    clock_rate: codec.clock_rate,
+                    telephone_event,
+                });
+            }
+            Ok(codecs)
+        }
+
+        async fn fork_legs(
+            &self,
+            call_id: &fcp_core::CallId,
+        ) -> Result<Vec<crate::fork::ForkedLeg>> {
+            let forge_session = self.forge_session(call_id)?;
+            let codecs = self.leg_codecs(call_id).await?;
+            let mut forks: Vec<crate::fork::ForkedLeg> = Vec::with_capacity(2);
+            for codec in codecs {
+                let (fork, ports) = match forge_session.add_fork(forge_leg(codec.leg)).await {
                     Ok(added) => added,
                     Err(e) => {
                         // A's fork, made, goes back with the failure.
                         for f in &forks {
-                            let f: &crate::fork::ForkedLeg = f;
                             let _ = forge_session.remove_fork(f.fork).await;
                         }
                         return Err(Error::Backend(format!("fork a leg: {e}")));
@@ -2017,12 +2049,12 @@ pub mod embedded {
                 };
                 forks.push(crate::fork::ForkedLeg {
                     fork,
-                    leg,
+                    leg: codec.leg,
                     port: ports.rtp_port,
                     payload_type: codec.payload_type,
-                    rtpmap: crate::fork::rtpmap(codec.codec, codec.clock_rate),
+                    rtpmap: codec.rtpmap,
                     clock_rate: codec.clock_rate,
-                    telephone_event,
+                    telephone_event: codec.telephone_event,
                 });
             }
             info!(
@@ -2032,6 +2064,21 @@ pub mod embedded {
                 "Legs forked"
             );
             Ok(forks)
+        }
+
+        async fn pause_fork(
+            &self,
+            call_id: &fcp_core::CallId,
+            fork: u64,
+            paused: bool,
+        ) -> Result<()> {
+            let session = self.forge_session(call_id)?;
+            let done = if paused {
+                session.pause_fork(fork)
+            } else {
+                session.resume_fork(fork)
+            };
+            done.map_err(|e| Error::Backend(format!("pause a fork: {e}")))
         }
 
         async fn connect_fork(
@@ -2048,7 +2095,7 @@ pub mod embedded {
                         rtp: to.rtp,
                         rtcp: to.rtcp,
                         clock_rate,
-                        srtp: None,
+                        srtp: to.srtp,
                     },
                 )
                 .map_err(|e| Error::Backend(format!("connect a fork: {e}")))
