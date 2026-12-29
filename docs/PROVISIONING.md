@@ -203,7 +203,8 @@ On the admin:
 |---|---|---|
 | `sip_server` | the SIP realm | The address phones send to. The realm (`[sip] realm`, `docs/SINGLE-NODE-SETUP.md`) is seldom an address phones reach: set this. |
 | `sip_port` | 5061 for TLS, else 5060 | |
-| `sip_transport` | `udp` | `udp`, `tcp` or `tls`. |
+| `sip_transport` | `udp` for templates; for phone apps, `tls` when a call manager presents a certificate, else `udp` | `udp`, `tcp` or `tls`. Unset, an app's `/me/softphone` says `tls` once a call manager or registrar that is up presents a certificate on its SIP listener (`docs/APP_SIGN_IN.md` §5); templates are given `udp` until they can install a CA (`docs/NAT_AND_TLS.md` T2c). |
+| `ca_file` | none | A PEM file with the CA the SIP listeners' certificates chain to, handed to phone apps over TLS when it is not publicly trusted. The compose and site stacks set their own `ca.crt`. |
 | `ntp_server` | `pool.ntp.org` | |
 | `public_url` | `[api.sso] public_url`, then the request's host | Where phones reach the admin, for `provisioning_url`. On the settings store it is the platform's one public URL, `api.sso.public_url` (`docs/CONFIGURATION_IN_DATABASE.md` §2.10): set that. |
 

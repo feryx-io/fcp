@@ -30,11 +30,19 @@ pub struct SoftphoneAccount {
     pub domain: String,
     /// The Request-URI of a REGISTER: `sip:<domain>`.
     pub registrar: String,
-    /// Where every request goes when the domain is not the server's
-    /// address: `sip:<server>:<port>;transport=<transport>`.
+    /// Where every request goes: `sip:<server>:<port>;transport=<transport>`,
+    /// the server being the domain when nothing else is set. Always set
+    /// since v0.25.899, so the transport is in a URI the app dials
+    /// (`docs/NAT_AND_TLS.md` §3.2).
     pub outbound_proxy: Option<String>,
-    /// `udp`, `tcp` or `tls`.
+    /// `udp`, `tcp` or `tls`. Unless an operator chose one, `tls` when the
+    /// server presents a certificate on its SIP listener.
     pub transport: String,
+    /// The CA (PEM) the server's certificate chains to, over TLS, when that
+    /// CA is not publicly trusted (`[api.provisioning] ca_file`): the app
+    /// trusts it beside the public roots.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ca_pem: Option<String>,
     /// The realm the password is hashed in.
     pub realm: String,
     /// The device's own SIP username; the password came with the sign-in.
@@ -202,7 +210,7 @@ pub async fn get_config(
         .clone()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| state.realm());
-    let transport = config.transport().to_string();
+    let transport = state.sip_edge.transport(config).await;
     let domain = storage
         .get_tenant(&user.tenant_id)
         .await?
@@ -213,10 +221,25 @@ pub async fn get_config(
                 .map(|d| d.trim().to_string())
         })
         .unwrap_or_else(|| server.clone());
-    // The server as the outbound proxy when the domain does not name it,
-    // as the phone templates do (`docs/PROVISIONING.md` §5).
-    let outbound_proxy =
-        (server != domain).then(|| format!("sip:{server}:{};transport={transport}", config.port()));
+    // Always the outbound proxy, so the transport is in a URI the app dials:
+    // told `tls` with only `sip:<domain>` to register to, an app registers
+    // over UDP (`docs/NAT_AND_TLS.md` §2.2).
+    let outbound_proxy = Some(format!(
+        "sip:{server}:{};transport={transport}",
+        config.port_for(&transport)
+    ));
+    let ca_pem = if transport == "tls" {
+        config.ca_pem().unwrap_or_else(|e| {
+            tracing::warn!(
+                file = ?config.ca_file,
+                error = %e,
+                "Cannot read [api.provisioning] ca_file; the app is given no CA"
+            );
+            None
+        })
+    } else {
+        None
+    };
     // What this build can take, best first.
     let supported = fcp_media::codec::supported_codec_registry();
     let codecs: Vec<String> = ["opus", "G722", "PCMU", "PCMA"]
@@ -281,6 +304,7 @@ pub async fn get_config(
             domain,
             outbound_proxy,
             transport: transport.clone(),
+            ca_pem,
             realm: state.realm(),
             sip_username: device.sip_username.clone().unwrap_or_default(),
             register_expires: 3600,

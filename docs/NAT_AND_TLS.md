@@ -303,6 +303,20 @@ ALG on and off, and the VVX over TLS.
 - Templates: TLS, SRTP, keepalive and CA per vendor.
 - D8 `setup.sh`; `docs/PROVISIONING.md`, `docs/SINGLE-NODE-SETUP.md` and
   the compose README.
+- Split in three (agreed 2026-12-29): T2a what an app is told, T2b SDES
+  never keyed over UDP for phones (trunks as they are), T2c templates and
+  D8.
+- T2a done (v0.25.899): what an app is told.
+  - `/me/softphone`'s `outbound_proxy` is always
+    `sip:<server>:<port>;transport=<t>`, so the transport is in a URI the
+    app dials.
+  - Unset, `[api.provisioning] sip_transport` is `tls` for apps when a
+    call manager or registrar that is up presents a certificate on its SIP
+    listener, read from the service records at most every 15 s
+    (`fcp_api_core::sip_edge`); templates keep `udp` until T2c can give a
+    desk phone the CA.
+  - `[api.provisioning] ca_file`, set by the compose and site seeds to
+    their own `ca.crt`, is handed to apps over TLS as `ca_pem`.
 
 ### Phase A1: Anvil (anvil, siphon-rs)
 - Transport applied to URIs; the registrar's connection kept and

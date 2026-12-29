@@ -28,13 +28,19 @@ class SoftphoneAccount:
             aor (str): The address of record: the user in the tenant's domain.
             domain (str): The tenant's SIP domain.
             registrar (str): The Request-URI of a REGISTER: `sip:<domain>`.
-            transport (str): `udp`, `tcp` or `tls`.
+            transport (str): `udp`, `tcp` or `tls`. Unless an operator chose one, `tls` when the
+                server presents a certificate on its SIP listener.
             realm (str): The realm the password is hashed in.
             sip_username (str): The device's own SIP username; the password came with the sign-in.
             register_expires (int): Seconds a registration is asked for.
             display_name (None | str | Unset):
-            outbound_proxy (None | str | Unset): Where every request goes when the domain is not the server's
-                address: `sip:<server>:<port>;transport=<transport>`.
+            outbound_proxy (None | str | Unset): Where every request goes: `sip:<server>:<port>;transport=<transport>`,
+                the server being the domain when nothing else is set. Always set
+                since v0.25.899, so the transport is in a URI the app dials
+                (`docs/NAT_AND_TLS.md` §3.2).
+            ca_pem (None | str | Unset): The CA (PEM) the server's certificate chains to, over TLS, when that
+                CA is not publicly trusted (`[api.provisioning] ca_file`): the app
+                trusts it beside the public roots.
      """
 
     aor: str
@@ -46,6 +52,7 @@ class SoftphoneAccount:
     register_expires: int
     display_name: None | str | Unset = UNSET
     outbound_proxy: None | str | Unset = UNSET
+    ca_pem: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -79,6 +86,12 @@ class SoftphoneAccount:
         else:
             outbound_proxy = self.outbound_proxy
 
+        ca_pem: None | str | Unset
+        if isinstance(self.ca_pem, Unset):
+            ca_pem = UNSET
+        else:
+            ca_pem = self.ca_pem
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -95,6 +108,8 @@ class SoftphoneAccount:
             field_dict["display_name"] = display_name
         if outbound_proxy is not UNSET:
             field_dict["outbound_proxy"] = outbound_proxy
+        if ca_pem is not UNSET:
+            field_dict["ca_pem"] = ca_pem
 
         return field_dict
 
@@ -137,6 +152,16 @@ class SoftphoneAccount:
         outbound_proxy = _parse_outbound_proxy(d.pop("outbound_proxy", UNSET))
 
 
+        def _parse_ca_pem(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        ca_pem = _parse_ca_pem(d.pop("ca_pem", UNSET))
+
+
         softphone_account = cls(
             aor=aor,
             domain=domain,
@@ -147,6 +172,7 @@ class SoftphoneAccount:
             register_expires=register_expires,
             display_name=display_name,
             outbound_proxy=outbound_proxy,
+            ca_pem=ca_pem,
         )
 
 

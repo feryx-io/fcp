@@ -19132,6 +19132,117 @@ mod settings;
 #[path = "api_postgres/phone_templates.rs"]
 mod phone_templates;
 
+/// `/me/softphone` names the transport in the proxy the app dials, TLS
+/// once a call manager here presents a certificate on its SIP listener
+/// unless an operator chose otherwise, and hands over the CA when one is
+/// configured (`docs/NAT_AND_TLS.md` §3.2, T2a).
+#[tokio::test]
+async fn the_softphone_is_told_tls_when_the_server_presents_a_certificate() {
+    use fcp_core::service_registry::{ServiceInstance, ServiceInstanceStore};
+    let Some(mut app) = App::build(DeploymentMode::default(), None).await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping PostgreSQL API handler test");
+        return;
+    };
+    app.create_user_with_role("alice", "end_user").await;
+    let web = app.login("alice", PASSWORD).await.json["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let signed_in = app
+        .send_as(
+            &web,
+            Method::POST,
+            "/api/v1/auth/app/sessions",
+            Some(json!({ "client_name": "Alice's laptop", "install_id": "laptop-1" })),
+        )
+        .await;
+    assert_eq!(signed_in.status, StatusCode::CREATED, "{}", signed_in.text);
+    let access = signed_in.json["access_token"].as_str().unwrap().to_string();
+    async fn account(app: &App, access: &str) -> Value {
+        let res = app
+            .send_as(access, Method::GET, "/api/v1/me/softphone", None)
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.text);
+        res.json
+    }
+
+    // Nothing known of the call managers: UDP, still named in a URI the
+    // app dials, and no CA.
+    let config = account(&app, &access).await;
+    assert_eq!(config["account"]["transport"], "udp", "{config}");
+    let proxy = config["account"]["outbound_proxy"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(proxy.ends_with(":5060;transport=udp"), "{proxy}");
+    assert!(config["account"].get("ca_pem").is_none(), "{config}");
+    assert_eq!(config["media"]["srtp"], "off");
+
+    // A call manager that is up presents a certificate on its SIP listener.
+    app.storage
+        .put_service_instance(&ServiceInstance {
+            id: "cm-1".to_string(),
+            site_id: None,
+            kind: "call_manager".to_string(),
+            host: "cm".to_string(),
+            version: "0.25.899".to_string(),
+            first_seen: std::time::SystemTime::now(),
+            last_seen: std::time::SystemTime::now(),
+            up: true,
+            down_since: None,
+            stopped: false,
+            last: json!({ "certificates": [
+                { "name": "sip", "subject": "CN=pbx.example.com", "not_after": 4_000_000_000u64 }
+            ] }),
+        })
+        .await
+        .unwrap();
+    let ca = app._dir.path().join("ca.crt");
+    std::fs::write(
+        &ca,
+        "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n",
+    )
+    .unwrap();
+    let provisioning = fcp_core::ApiProvisioningConfig {
+        ca_file: Some(ca.to_string_lossy().into_owned()),
+        ..Default::default()
+    };
+    // The router takes `[api.provisioning]` from the API's configuration.
+    let configured = |provisioning: fcp_core::ApiProvisioningConfig| ApiConfig {
+        provisioning,
+        ..test_api_config()
+    };
+    app.router = create_router(
+        app.state
+            .clone()
+            .with_service_instances(app.storage.clone() as Arc<dyn ServiceInstanceStore>),
+        &configured(provisioning.clone()),
+    );
+    let config = account(&app, &access).await;
+    assert_eq!(config["account"]["transport"], "tls", "{config}");
+    let proxy = config["account"]["outbound_proxy"].as_str().unwrap();
+    assert!(proxy.ends_with(":5061;transport=tls"), "{proxy}");
+    assert_eq!(
+        config["account"]["ca_pem"].as_str(),
+        Some(std::fs::read_to_string(&ca).unwrap().as_str())
+    );
+    assert_eq!(config["media"]["srtp"], "optional");
+
+    // An operator's UDP stands, and no CA goes with it.
+    app.router = create_router(
+        app.state
+            .clone()
+            .with_service_instances(app.storage.clone() as Arc<dyn ServiceInstanceStore>),
+        &configured(fcp_core::ApiProvisioningConfig {
+            sip_transport: Some("udp".to_string()),
+            ..provisioning
+        }),
+    );
+    let config = account(&app, &access).await;
+    assert_eq!(config["account"]["transport"], "udp", "{config}");
+    assert!(config["account"].get("ca_pem").is_none(), "{config}");
+}
+
 /// `/me/softphone` tells the app whether its calls may carry video and
 /// what it may send: the tenant's word, then the user's class
 /// (`docs/SOFTPHONE_VIDEO.md` §2.7).

@@ -1087,6 +1087,11 @@ async fn run() -> Result<()> {
             .with_metrics_source(Arc::clone(registry) as Arc<dyn fcp_api_core::MetricsSource>),
         None => api_state,
     };
+    // What the call managers present, for the transport a phone app is
+    // told when none is configured (docs/NAT_AND_TLS.md §3.2).
+    let api_state = api_state.with_service_instances(
+        Arc::clone(&postgres) as Arc<dyn fcp_core::service_registry::ServiceInstanceStore>
+    );
 
     // Backups on /metrics (docs/SCHEDULED_BACKUPS.md B4).
     let api_state = match storage.backup_store() {

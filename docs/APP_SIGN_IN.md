@@ -156,9 +156,15 @@ own (`app-` and ten hex digits) and a password FCP makes.
   gets 400), answers everything the app registers and calls with:
   - `account`: `aor` (the user in the tenant's first SIP domain),
     `registrar` (`sip:<domain>`), `outbound_proxy` (the server as
-    `[api.provisioning]` names it, `sip:<server>:<port>;transport=…`, when
-    the domain does not name it), `transport`, `realm`, the device's
+    `[api.provisioning]` names it, `sip:<server>:<port>;transport=…`;
+    always set since v0.25.899, the server being the domain when nothing
+    else is), `transport`, `ca_pem` (over TLS, the CA in
+    `[api.provisioning] ca_file`, when one is set), `realm`, the device's
     `sip_username`, `register_expires`;
+  - the transport is `[api.provisioning] sip_transport` when set; unset,
+    `tls` when a call manager or registrar that is up presents a
+    certificate on its SIP listener (its service beacon's `sip`
+    certificate), else `udp` (`docs/NAT_AND_TLS.md` §3.2);
   - `media`: `codecs` this build transcodes, best first (`opus`, `G722`,
     `PCMU`, `PCMA`), `srtp` (`optional` over TLS, else `off`), `dtmf`;
   - `feature_codes` by name (`park`, `retrieve`, `voicemail`, `dnd_on`, …:

@@ -20871,12 +20871,23 @@ export interface components {
             /** @description The Request-URI of a REGISTER: `sip:<domain>`. */
             registrar: string;
             /**
-             * @description Where every request goes when the domain is not the server's
-             *     address: `sip:<server>:<port>;transport=<transport>`.
+             * @description Where every request goes: `sip:<server>:<port>;transport=<transport>`,
+             *     the server being the domain when nothing else is set. Always set
+             *     since v0.25.899, so the transport is in a URI the app dials
+             *     (`docs/NAT_AND_TLS.md` §3.2).
              */
             outbound_proxy?: string | null;
-            /** @description `udp`, `tcp` or `tls`. */
+            /**
+             * @description `udp`, `tcp` or `tls`. Unless an operator chose one, `tls` when the
+             *     server presents a certificate on its SIP listener.
+             */
             transport: string;
+            /**
+             * @description The CA (PEM) the server's certificate chains to, over TLS, when that
+             *     CA is not publicly trusted (`[api.provisioning] ca_file`): the app
+             *     trusts it beside the public roots.
+             */
+            ca_pem?: string | null;
             /** @description The realm the password is hashed in. */
             realm: string;
             /** @description The device's own SIP username; the password came with the sign-in. */
