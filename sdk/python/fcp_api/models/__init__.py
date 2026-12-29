@@ -271,7 +271,9 @@ from .me_message_response import MeMessageResponse
 from .me_set_greeting_active_request import MeSetGreetingActiveRequest
 from .me_update_message_request import MeUpdateMessageRequest
 from .media_preferences import MediaPreferences
+from .media_recording_destination import MediaRecordingDestination
 from .media_recording_response import MediaRecordingResponse
+from .media_siprec_recording import MediaSiprecRecording
 from .meeting_response import MeetingResponse
 from .message_response import MessageResponse
 from .mfa_ticket_request import MfaTicketRequest
@@ -1197,7 +1199,9 @@ __all__ = (
     "MailboxResponse",
     "MailboxStatsResponse",
     "MediaPreferences",
+    "MediaRecordingDestination",
     "MediaRecordingResponse",
+    "MediaSiprecRecording",
     "MeetingResponse",
     "MeGreetingResponse",
     "MeMailboxResponse",

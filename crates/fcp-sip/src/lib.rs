@@ -65,6 +65,7 @@ pub mod self_reach;
 pub mod service;
 pub mod settings;
 pub mod sibling;
+pub mod siprec;
 pub mod supervision;
 pub mod transfer;
 pub mod transport;

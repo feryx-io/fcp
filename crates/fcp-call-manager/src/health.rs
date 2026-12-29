@@ -573,6 +573,10 @@ struct StartRecordingBody {
     /// checked that they may record.
     #[serde(default)]
     for_user: Option<fcp_core::UserId>,
+    /// Where the recording goes: `file`, `siprec`, or both
+    /// (`docs/SIPREC.md`). Absent, a file.
+    #[serde(default)]
+    destinations: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, Default)]
@@ -648,14 +652,17 @@ fn recording_error_response(e: fcp_sip::recording::RecordingError) -> Response {
     use fcp_sip::recording::RecordingError as E;
     let status = match e {
         E::CallNotFound => StatusCode::NOT_FOUND,
-        E::InvalidPath => StatusCode::BAD_REQUEST,
+        E::InvalidPath | E::NoDestination => StatusCode::BAD_REQUEST,
         E::NoMedia => StatusCode::SERVICE_UNAVAILABLE,
         E::CallEnded
         | E::NotAnchored
         | E::AlreadyRecording
         | E::NotRecording
         | E::NotStartedByUser
-        | E::ConsentRefused => StatusCode::CONFLICT,
+        | E::ConsentRefused
+        | E::NoRecordingServer => StatusCode::CONFLICT,
+        // The recording server refused or did not answer.
+        E::Siprec(_) => StatusCode::BAD_GATEWAY,
         E::Media(_) | E::NotRegistered(_) => StatusCode::INTERNAL_SERVER_ERROR,
     };
     (status, Json(serde_json::json!({"error": e.to_string()}))).into_response()
@@ -685,6 +692,19 @@ async fn start_call_recording_handler(
             }
         }
     };
+    let destinations = match &req.destinations {
+        None => fcp_sip::recording::Destinations::FILE,
+        Some(names) => match fcp_sip::recording::Destinations::parse(names) {
+            Ok(d) => d,
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({"error": e})),
+                )
+                    .into_response()
+            }
+        },
+    };
     let Some(call_id) = scoped_call(&state, &id, req.tenant_id) else {
         return call_not_found(&id);
     };
@@ -702,23 +722,42 @@ async fn start_call_recording_handler(
             };
             state
                 .call_recorder
-                .start(
+                .start_to(
                     &call_id,
                     fcp_core::recording::CallRecordingSource::Api,
                     path,
+                    destinations,
                 )
                 .await
         }
     };
     match started {
-        Ok(started) => Json(serde_json::json!({
-            "call_id": id,
-            "status": "recording",
-            "recording_id": started.recording_id.to_string(),
-            "path": started.file,
-            "consent": started.consent.as_str(),
-        }))
-        .into_response(),
+        Ok(started) => {
+            use fcp_sip::recording::SiprecOutcome;
+            let siprec = started.siprec.as_ref().map(|outcome| match outcome {
+                SiprecOutcome::Recording {
+                    server,
+                    sip_call_id,
+                } => serde_json::json!({
+                    "status": "recording",
+                    "server": server,
+                    "sip_call_id": sip_call_id,
+                }),
+                SiprecOutcome::Failed { reason } => serde_json::json!({
+                    "status": "failed",
+                    "reason": reason,
+                }),
+            });
+            Json(serde_json::json!({
+                "call_id": id,
+                "status": "recording",
+                "recording_id": started.recording_id.map(|r| r.to_string()),
+                "path": started.file,
+                "consent": started.consent.as_str(),
+                "siprec": siprec,
+            }))
+            .into_response()
+        }
         Err(e) => recording_error_response(e),
     }
 }

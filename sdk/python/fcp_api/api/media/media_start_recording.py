@@ -81,7 +81,9 @@ def sync_detailed(
     parties and ends before the recorder starts, so this returns once the
     recording is running. `409` when the call is not anchored, is already
     recorded, or the announcement failed under a policy that does not
-    record without one.
+    record without one, or SIPREC is asked for and no server is configured.
+    `502` when SIPREC alone is asked for and the server does not take the
+    call.
 
     Args:
         call_id (str):
@@ -122,7 +124,9 @@ def sync(
     parties and ends before the recorder starts, so this returns once the
     recording is running. `409` when the call is not anchored, is already
     recorded, or the announcement failed under a policy that does not
-    record without one.
+    record without one, or SIPREC is asked for and no server is configured.
+    `502` when SIPREC alone is asked for and the server does not take the
+    call.
 
     Args:
         call_id (str):
@@ -158,7 +162,9 @@ async def asyncio_detailed(
     parties and ends before the recorder starts, so this returns once the
     recording is running. `409` when the call is not anchored, is already
     recorded, or the announcement failed under a policy that does not
-    record without one.
+    record without one, or SIPREC is asked for and no server is configured.
+    `502` when SIPREC alone is asked for and the server does not take the
+    call.
 
     Args:
         call_id (str):
@@ -199,7 +205,9 @@ async def asyncio(
     parties and ends before the recorder starts, so this returns once the
     recording is running. `409` when the call is not anchored, is already
     recorded, or the announcement failed under a policy that does not
-    record without one.
+    record without one, or SIPREC is asked for and no server is configured.
+    `502` when SIPREC alone is asked for and the server does not take the
+    call.
 
     Args:
         call_id (str):

@@ -54,6 +54,7 @@ pub mod config;
 pub mod decision;
 pub mod dtmf_collector;
 pub mod error;
+pub mod fork;
 pub mod manager;
 pub mod ports;
 pub mod sdp;
