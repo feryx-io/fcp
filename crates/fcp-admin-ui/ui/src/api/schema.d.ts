@@ -8073,6 +8073,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/siprec/servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/siprec/servers — the tenant's own, by priority, then name. */
+        get: operations["tenant_siprec_servers_list"];
+        put?: never;
+        /** POST /api/v1/siprec/servers — 409 when the tenant has the name. */
+        post: operations["tenant_siprec_servers_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/siprec/servers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/siprec/servers/{id} */
+        get: operations["tenant_siprec_servers_get"];
+        /** PUT /api/v1/siprec/servers/{id} — replaces it whole. */
+        put: operations["tenant_siprec_servers_update"];
+        post?: never;
+        /** DELETE /api/v1/siprec/servers/{id} */
+        delete: operations["tenant_siprec_servers_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/siprec/rules": {
         parameters: {
             query?: never;
@@ -16957,6 +16994,15 @@ export interface components {
                 required: boolean;
                 /** @description `auto`: SRTP over TLS, plain RTP otherwise. `required`: never plain. */
                 srtp: components["schemas"]["SiprecSrtp"];
+                /**
+                 * @description A platform server tenants' calls may be recorded to, after their own
+                 *     servers. Always false on a tenant's server.
+                 */
+                offered: boolean;
+                /** @description The digest account's username, when the server challenges. */
+                username?: string | null;
+                /** @description A password is kept (it is never returned). */
+                has_password: boolean;
                 /** Format: date-time */
                 created_at: string;
                 /** Format: date-time */
@@ -20434,6 +20480,19 @@ export interface components {
              */
             required?: boolean | null;
             srtp?: components["schemas"]["SiprecSrtp"] | null;
+            /**
+             * @description A platform server's: offer it to tenants, whose calls are recorded
+             *     to it after their own servers. Default false. Refused on a tenant's
+             *     server.
+             */
+            offered?: boolean | null;
+            /** @description The digest account the server challenges for; absent or empty, none. */
+            username?: string | null;
+            /**
+             * @description Absent or null: keep the password there is; empty: no password.
+             *     Never returned.
+             */
+            password?: string | null;
         };
         /** @description A recording server as the API shows it. */
         SiprecServerResponse: {
@@ -20451,6 +20510,15 @@ export interface components {
             required: boolean;
             /** @description `auto`: SRTP over TLS, plain RTP otherwise. `required`: never plain. */
             srtp: components["schemas"]["SiprecSrtp"];
+            /**
+             * @description A platform server tenants' calls may be recorded to, after their own
+             *     servers. Always false on a tenant's server.
+             */
+            offered: boolean;
+            /** @description The digest account's username, when the server challenges. */
+            username?: string | null;
+            /** @description A password is kept (it is never returned). */
+            has_password: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -42627,6 +42695,166 @@ export interface operations {
         };
     };
     siprec_servers_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    tenant_siprec_servers_list: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SiprecServerResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    tenant_siprec_servers_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SiprecServerRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiprecServerResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    tenant_siprec_servers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiprecServerResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    tenant_siprec_servers_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SiprecServerRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiprecServerResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    tenant_siprec_servers_delete: {
         parameters: {
             query?: never;
             header?: never;

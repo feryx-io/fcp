@@ -26454,6 +26454,217 @@
         }
       }
     },
+    "/api/v1/siprec/servers": {
+      "get": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "GET /api/v1/siprec/servers — the tenant's own, by priority, then name.",
+        "operationId": "tenant_siprec_servers_list",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SiprecServerResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "POST /api/v1/siprec/servers — 409 when the tenant has the name.",
+        "operationId": "tenant_siprec_servers_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiprecServerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiprecServerResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/siprec/servers/{id}": {
+      "get": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "GET /api/v1/siprec/servers/{id}",
+        "operationId": "tenant_siprec_servers_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiprecServerResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "PUT /api/v1/siprec/servers/{id} — replaces it whole.",
+        "operationId": "tenant_siprec_servers_update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiprecServerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiprecServerResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "DELETE /api/v1/siprec/servers/{id}",
+        "operationId": "tenant_siprec_servers_delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/siprec/rules": {
       "get": {
         "tags": [
@@ -53874,6 +54085,8 @@
                 "priority",
                 "required",
                 "srtp",
+                "offered",
+                "has_password",
                 "created_at",
                 "updated_at"
               ],
@@ -53904,6 +54117,21 @@
                 "srtp": {
                   "$ref": "#/components/schemas/SiprecSrtp",
                   "description": "`auto`: SRTP over TLS, plain RTP otherwise. `required`: never plain."
+                },
+                "offered": {
+                  "type": "boolean",
+                  "description": "A platform server tenants' calls may be recorded to, after their own\nservers. Always false on a tenant's server."
+                },
+                "username": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The digest account's username, when the server challenges."
+                },
+                "has_password": {
+                  "type": "boolean",
+                  "description": "A password is kept (it is never returned)."
                 },
                 "created_at": {
                   "type": "string",
@@ -63369,6 +63597,27 @@
                 "type": "null"
               }
             ]
+          },
+          "offered": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "A platform server's: offer it to tenants, whose calls are recorded\nto it after their own servers. Default false. Refused on a tenant's\nserver."
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The digest account the server challenges for; absent or empty, none."
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Absent or null: keep the password there is; empty: no password.\nNever returned."
           }
         },
         "additionalProperties": false
@@ -63384,6 +63633,8 @@
           "priority",
           "required",
           "srtp",
+          "offered",
+          "has_password",
           "created_at",
           "updated_at"
         ],
@@ -63414,6 +63665,21 @@
           "srtp": {
             "$ref": "#/components/schemas/SiprecSrtp",
             "description": "`auto`: SRTP over TLS, plain RTP otherwise. `required`: never plain."
+          },
+          "offered": {
+            "type": "boolean",
+            "description": "A platform server tenants' calls may be recorded to, after their own\nservers. Always false on a tenant's server."
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The digest account's username, when the server challenges."
+          },
+          "has_password": {
+            "type": "boolean",
+            "description": "A password is kept (it is never returned)."
           },
           "created_at": {
             "type": "string",

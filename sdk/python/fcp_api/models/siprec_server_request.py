@@ -33,6 +33,12 @@ class SiprecServerRequest:
             required (bool | None | Unset): End a call recorded to SIPREC when no server takes it (fail
                 closed). Default false: the call goes on unrecorded.
             srtp (None | SiprecSrtp | Unset):
+            offered (bool | None | Unset): A platform server's: offer it to tenants, whose calls are recorded
+                to it after their own servers. Default false. Refused on a tenant's
+                server.
+            username (None | str | Unset): The digest account the server challenges for; absent or empty, none.
+            password (None | str | Unset): Absent or null: keep the password there is; empty: no password.
+                Never returned.
      """
 
     name: str
@@ -41,6 +47,9 @@ class SiprecServerRequest:
     priority: int | None | Unset = UNSET
     required: bool | None | Unset = UNSET
     srtp: None | SiprecSrtp | Unset = UNSET
+    offered: bool | None | Unset = UNSET
+    username: None | str | Unset = UNSET
+    password: None | str | Unset = UNSET
 
 
 
@@ -77,6 +86,24 @@ class SiprecServerRequest:
         else:
             srtp = self.srtp
 
+        offered: bool | None | Unset
+        if isinstance(self.offered, Unset):
+            offered = UNSET
+        else:
+            offered = self.offered
+
+        username: None | str | Unset
+        if isinstance(self.username, Unset):
+            username = UNSET
+        else:
+            username = self.username
+
+        password: None | str | Unset
+        if isinstance(self.password, Unset):
+            password = UNSET
+        else:
+            password = self.password
+
 
         field_dict: dict[str, Any] = {}
 
@@ -92,6 +119,12 @@ class SiprecServerRequest:
             field_dict["required"] = required
         if srtp is not UNSET:
             field_dict["srtp"] = srtp
+        if offered is not UNSET:
+            field_dict["offered"] = offered
+        if username is not UNSET:
+            field_dict["username"] = username
+        if password is not UNSET:
+            field_dict["password"] = password
 
         return field_dict
 
@@ -154,6 +187,36 @@ class SiprecServerRequest:
         srtp = _parse_srtp(d.pop("srtp", UNSET))
 
 
+        def _parse_offered(data: object) -> bool | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(bool | None | Unset, data)
+
+        offered = _parse_offered(d.pop("offered", UNSET))
+
+
+        def _parse_username(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        username = _parse_username(d.pop("username", UNSET))
+
+
+        def _parse_password(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        password = _parse_password(d.pop("password", UNSET))
+
+
         siprec_server_request = cls(
             name=name,
             uri=uri,
@@ -161,6 +224,9 @@ class SiprecServerRequest:
             priority=priority,
             required=required,
             srtp=srtp,
+            offered=offered,
+            username=username,
+            password=password,
         )
 
         return siprec_server_request

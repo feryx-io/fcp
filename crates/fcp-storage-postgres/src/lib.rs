@@ -6340,6 +6340,13 @@ impl TrunkStore for PostgresStorage {
         self.siprec_delete(id).await
     }
 
+    async fn list_tenant_siprec(
+        &self,
+        tenant: Option<&fcp_core::TenantId>,
+    ) -> Result<Vec<fcp_core::siprec::StoredSiprec>> {
+        self.siprec_list_tenant(tenant).await
+    }
+
     async fn get_trunk_stats(
         &self,
         tenant_id: &TenantId,

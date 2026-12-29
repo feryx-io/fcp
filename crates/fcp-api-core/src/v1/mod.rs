@@ -1660,6 +1660,17 @@ pub fn router() -> Router<ApiState> {
                 .put(lcr_routes::update_platform_lcr_route)
                 .delete(lcr_routes::delete_platform_lcr_route),
         )
+        // A tenant's own SIPREC servers (docs/SIPREC.md §2.3).
+        .route(
+            "/siprec/servers",
+            get(siprec::list_tenant_servers).post(siprec::create_tenant_server),
+        )
+        .route(
+            "/siprec/servers/:id",
+            get(siprec::get_tenant_server)
+                .put(siprec::update_tenant_server)
+                .delete(siprec::delete_tenant_server),
+        )
         // The platform's SIPREC servers and rules, for every SBC (C9d3).
         .route(
             "/system/siprec/servers",

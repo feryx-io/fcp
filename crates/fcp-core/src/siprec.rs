@@ -35,6 +35,37 @@ pub struct RecordingServer {
     /// server reached over TLS they are SRTP either way.
     #[serde(default)]
     pub srtp: SiprecSrtp,
+
+    /// A platform server offered to tenants: their calls may be recorded
+    /// to it, after their own servers (`docs/SIPREC.md` §7, Q4). Off, only
+    /// the SBC's policy records to it. Meaningless on a tenant's own server.
+    #[serde(default)]
+    pub offered: bool,
+
+    /// The digest account the server challenges for (§2.3), its password
+    /// sealed at rest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<SiprecAuth>,
+}
+
+/// A recording server's digest account.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SiprecAuth {
+    pub username: String,
+    /// Written, never shown. `None` once read from a store that keeps it
+    /// apart, until opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+}
+
+impl std::fmt::Debug for SiprecAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SiprecAuth")
+            .field("username", &self.username)
+            .field("password", &self.password.as_ref().map(|_| "<sealed>"))
+            .finish()
+    }
 }
 
 /// SRTP to a recording server (`docs/SIPREC.md` §2.2, Q6).
@@ -123,6 +154,18 @@ impl RecordingServer {
                 "{context}: uri must start with \"sip:\" or \"sips:\""
             ));
         }
+        if let Some(auth) = &self.auth {
+            if auth.username.trim().is_empty() {
+                return Err(format!(
+                    "{context}: the account's username must not be empty"
+                ));
+            }
+            if crlf(&auth.username) || auth.password.as_deref().is_some_and(crlf) {
+                return Err(format!(
+                    "{context}: the account must not contain CR/LF characters"
+                ));
+            }
+        }
         if self.srtp == SiprecSrtp::Required && !uri_is_tls(&self.uri) {
             return Err(format!(
                 "{context}: srtp = required needs a server reached over TLS \
@@ -199,6 +242,10 @@ impl SiprecEntry {
 pub struct StoredSiprec {
     /// `srec-<uuid>`.
     pub id: String,
+    /// A tenant's own server (`docs/SIPREC.md` §2.3); `None`, the
+    /// platform's. Rules are always the platform's.
+    #[serde(default)]
+    pub tenant_id: Option<crate::TenantId>,
     pub entry: SiprecEntry,
     pub created_at: SystemTime,
     pub updated_at: SystemTime,
@@ -209,6 +256,7 @@ impl StoredSiprec {
         let now = SystemTime::now();
         Self {
             id: format!("srec-{}", uuid::Uuid::new_v4()),
+            tenant_id: None,
             entry,
             created_at: now,
             updated_at: now,
@@ -234,6 +282,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_server_s_account_is_checked_and_its_password_never_printed() {
+        let mut server = RecordingServer {
+            name: "rec".into(),
+            uri: "sip:rec@example.com".into(),
+            enabled: true,
+            priority: 1,
+            required: false,
+            srtp: Default::default(),
+            offered: false,
+            auth: Some(SiprecAuth {
+                username: "fcp".into(),
+                password: Some("s3cret".into()),
+            }),
+        };
+        assert!(server.validate("s").is_ok());
+        assert!(!format!("{server:?}").contains("s3cret"));
+        // A row written before accounts and offers reads as neither.
+        let old: RecordingServer = serde_json::from_value(serde_json::json!({
+            "name": "rec", "uri": "sip:rec@example.com", "enabled": true, "priority": 1
+        }))
+        .unwrap();
+        assert!(!old.offered && old.auth.is_none());
+        server.auth = Some(SiprecAuth {
+            username: " ".into(),
+            password: Some("x".into()),
+        });
+        assert!(server.validate("s").is_err());
+        server.auth = Some(SiprecAuth {
+            username: "fcp".into(),
+            password: Some("x\r\nVia: evil".into()),
+        });
+        assert!(server.validate("s").is_err());
+    }
+
+    #[test]
     fn entries_are_checked_and_split() {
         let server = RecordingServer {
             name: "rec".into(),
@@ -242,6 +325,8 @@ mod tests {
             priority: 1,
             required: false,
             srtp: Default::default(),
+            offered: false,
+            auth: None,
         };
         assert!(server.validate("s").is_ok());
         // A row written before `required` existed reads as fail open.

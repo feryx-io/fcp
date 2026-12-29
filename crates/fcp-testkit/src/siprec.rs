@@ -194,6 +194,11 @@ struct State {
     answers: HashMap<String, Vec<u8>>,
     /// The responses to the server's own requests: method and status.
     responses: Vec<(String, u16)>,
+    /// The account a new INVITE must prove with a digest
+    /// ([`StandInSrs::require_digest`]): realm, username and password.
+    account: Option<(String, String, String)>,
+    /// The usernames whose digest a new INVITE proved, in order.
+    proved: Vec<String>,
 }
 
 /// A stand-in SIPREC recording server on a UDP port, or a TLS one.
@@ -219,7 +224,20 @@ impl StandInSrs {
             by_call_id: HashMap::new(),
             answers: HashMap::new(),
             responses: Vec::new(),
+            account: None,
+            proved: Vec::new(),
         }))
+    }
+
+    /// Challenge every new recording INVITE with a digest (401) until it
+    /// proves `username` and `password` in `realm`; a wrong proof is 403.
+    pub fn require_digest(&self, realm: &str, username: &str, password: &str) {
+        self.state.lock().unwrap().account = Some((realm.into(), username.into(), password.into()));
+    }
+
+    /// The usernames new INVITEs proved, in order.
+    pub fn proved(&self) -> Vec<String> {
+        self.state.lock().unwrap().proved.clone()
     }
 
     /// Listen on a free loopback UDP port.
@@ -535,36 +553,39 @@ async fn handle(
                     }
                 },
                 (None, None) => {
-                    let behaviour = state.lock().unwrap().behaviour;
+                    let (behaviour, account) = {
+                        let state = state.lock().unwrap();
+                        (state.behaviour, state.account.clone())
+                    };
                     let tag = format!("srs{}", rand::random::<u32>());
-                    match behaviour {
-                        SrsBehaviour::Ignore => (None, None),
-                        SrsBehaviour::Refuse(code) => (
-                            Some(code),
-                            Some(respond(request, tls, code, None, local, &tag)),
-                        ),
-                        SrsBehaviour::Answer => match take(request, link, &tag).await {
-                            Ok((session, sdp)) => {
-                                let session = Arc::new(tokio::sync::Mutex::new(session));
-                                let mut state = state.lock().unwrap();
-                                state
-                                    .by_call_id
-                                    .insert(call_id.clone(), Arc::clone(&session));
-                                state.sessions.push(session);
-                                drop(state);
-                                (
-                                    Some(200),
-                                    Some(respond(request, tls, 200, Some(&sdp), local, &tag)),
-                                )
-                            }
-                            Err(e) => {
-                                tracing::warn!(error = %e, "The stand-in SRS refused an INVITE");
-                                (
-                                    Some(488),
-                                    Some(respond(request, tls, 488, None, local, &tag)),
-                                )
-                            }
-                        },
+                    let proof = account.map(|a| proves(request, a));
+                    let behaviour = match proof {
+                        Some(Proof::Wrong) => SrsBehaviour::Refuse(403),
+                        _ => behaviour,
+                    };
+                    match (proof, behaviour) {
+                        (Some(Proof::Missing(realm)), _) => {
+                            let mut answer = respond(request, tls, 401, None, local, &tag);
+                            let at = answer
+                                .windows(2)
+                                .position(|w| w == b"\r\n")
+                                .map_or(0, |i| i + 2);
+                            let header = format!(
+                                "WWW-Authenticate: Digest realm=\"{realm}\", nonce=\"{}\", algorithm=MD5\r\n",
+                                uuid::Uuid::new_v4().simple()
+                            );
+                            answer.splice(at..at, header.into_bytes());
+                            (Some(401), Some(answer))
+                        }
+                        (Some(Proof::Proved(username)), _) => {
+                            state.lock().unwrap().proved.push(username);
+                            answer_by(behaviour, request, link, tls, local, &tag, state, &call_id)
+                                .await
+                        }
+                        _ => {
+                            answer_by(behaviour, request, link, tls, local, &tag, state, &call_id)
+                                .await
+                        }
                     }
                 }
             }
@@ -594,6 +615,87 @@ async fn handle(
     }
     state.received.push(received);
     answer
+}
+
+/// The answer to a new recording INVITE by `behaviour`.
+#[allow(clippy::too_many_arguments)]
+async fn answer_by(
+    behaviour: SrsBehaviour,
+    request: &Request,
+    link: &Link,
+    tls: bool,
+    local: SocketAddr,
+    tag: &str,
+    state: &Arc<Mutex<State>>,
+    call_id: &str,
+) -> (Option<u16>, Option<Vec<u8>>) {
+    match behaviour {
+        SrsBehaviour::Ignore => (None, None),
+        SrsBehaviour::Refuse(code) => (
+            Some(code),
+            Some(respond(request, tls, code, None, local, tag)),
+        ),
+        SrsBehaviour::Answer => match take(request, link, tag).await {
+            Ok((session, sdp)) => {
+                let session = Arc::new(tokio::sync::Mutex::new(session));
+                let mut state = state.lock().unwrap();
+                state
+                    .by_call_id
+                    .insert(call_id.to_string(), Arc::clone(&session));
+                state.sessions.push(session);
+                drop(state);
+                (
+                    Some(200),
+                    Some(respond(request, tls, 200, Some(&sdp), local, tag)),
+                )
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "The stand-in SRS refused an INVITE");
+                (
+                    Some(488),
+                    Some(respond(request, tls, 488, None, local, tag)),
+                )
+            }
+        },
+    }
+}
+
+/// What a new INVITE's `Authorization` proves of the account.
+enum Proof {
+    /// None given: challenge it in this realm.
+    Missing(String),
+    /// This account's.
+    Proved(String),
+    /// Another's, or a wrong password.
+    Wrong,
+}
+
+fn proves(request: &Request, (realm, username, password): (String, String, String)) -> Proof {
+    let Some(auth) = request
+        .headers()
+        .get("Authorization")
+        .map(|v| v.to_string())
+    else {
+        return Proof::Missing(realm);
+    };
+    let p = |name: &str| crate::phone::digest_param(&auth, name).unwrap_or_default();
+    let hex = |text: String| format!("{:x}", md5::compute(text));
+    let ha1 = hex(format!("{username}:{realm}:{password}"));
+    let ha2 = hex(format!("INVITE:{}", p("uri")));
+    let expected = match p("qop").as_str() {
+        "" => hex(format!("{ha1}:{}:{ha2}", p("nonce"))),
+        qop => hex(format!(
+            "{ha1}:{}:{}:{}:{qop}:{ha2}",
+            p("nonce"),
+            p("nc"),
+            p("cnonce")
+        )),
+    };
+    if p("username") == username && p("response") == expected {
+        Proof::Proved(username)
+    } else {
+        Proof::Wrong
+    }
 }
 
 fn status_of(answer: &[u8]) -> u16 {

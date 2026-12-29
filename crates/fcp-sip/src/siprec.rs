@@ -50,6 +50,9 @@ pub struct Recorded {
     pub callee: Party,
     /// The address the node's media is reached at.
     pub media_ip: IpAddr,
+    /// The server's digest account, username and password, answered when
+    /// it challenges the INVITE (`docs/SIPREC.md` §2.3).
+    pub account: Option<(String, String)>,
 }
 
 /// Why a recording server did not take the call.
@@ -199,6 +202,7 @@ impl SiprecSession {
             body: Some(sip_uac::InviteBody::multipart(&body)),
             extra_headers: headers,
             contact_params: Some(";+sip.src".into()),
+            credentials: call.account.clone(),
             ..Default::default()
         };
         let handle = tokio::time::timeout(ANSWER_TIMEOUT, uac.invite_with_options(server, options))
