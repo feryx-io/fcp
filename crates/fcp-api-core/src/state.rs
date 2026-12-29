@@ -188,6 +188,10 @@ pub struct ApiState {
     /// What provisioned phones are told (`[api.provisioning]`).
     pub provisioning: fcp_core::ApiProvisioningConfig,
 
+    /// Whether a registrar here takes TLS, for the transport an app is
+    /// told when none is configured.
+    pub sip_edge: crate::sip_edge::SipEdge,
+
     /// Where vendors' redirection services answer (`[api.redirection]`).
     pub redirection: fcp_core::ApiRedirectionConfig,
     /// Cloud PSTN providers: where their APIs answer (`[pstn]`).
@@ -343,6 +347,7 @@ impl ApiState {
             session_access_ttl: fcp_core::session::DEFAULT_ACCESS_TTL,
             provisioning_require_https: true,
             provisioning: fcp_core::ApiProvisioningConfig::default(),
+            sip_edge: crate::sip_edge::SipEdge::default(),
             redirection: fcp_core::ApiRedirectionConfig::default(),
             pstn: fcp_core::PstnConfig::default(),
             firmware: fcp_core::ApiFirmwareConfig::default(),
@@ -610,6 +615,16 @@ impl ApiState {
     /// What provisioned phones are told.
     pub fn with_provisioning_config(mut self, config: fcp_core::ApiProvisioningConfig) -> Self {
         self.provisioning = config;
+        self
+    }
+
+    /// The admin's service records, from which an app's transport is
+    /// worked out when none is configured.
+    pub fn with_service_instances(
+        mut self,
+        store: Arc<dyn fcp_core::service_registry::ServiceInstanceStore>,
+    ) -> Self {
+        self.sip_edge = crate::sip_edge::SipEdge::new(store);
         self
     }
 

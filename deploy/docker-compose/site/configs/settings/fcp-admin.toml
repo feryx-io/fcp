@@ -21,6 +21,11 @@ auth_enabled = true
 # made (docs/HYBRID_CONTROL_PLANE.md §4). FCP_CLOUD_ADMIN_URL is in .env.
 managed_by = "${FCP_CLOUD_ADMIN_URL}"
 
+[api.provisioning]
+# The site's own CA, handed to phone apps over TLS so they trust the site's
+# call manager (docs/NAT_AND_TLS.md §3.2).
+ca_file = "/var/lib/fcp/certs/ca.crt"
+
 [api.firmware]
 # The firmware the tenant's targets name, fetched from the cloud by the
 # link into the site-firmware volume (docs/PROVISIONING.md §11).

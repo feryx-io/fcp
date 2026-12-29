@@ -529,8 +529,12 @@ Each has a recommendation.
 - **Where apps register.** `[api.provisioning]` on the admin says what
   `/me/softphone` tells the app:
   - `sip_server` and `sip_port` say where it registers;
-  - `sip_transport` is `udp`, `tcp` or `tls`. Over `tls` the app is told SRTP
-    `optional`, and each call to it is offered SDES-SRTP.
+  - `sip_transport` is `udp`, `tcp` or `tls`; unset, `tls` once a call
+    manager presents a certificate on its SIP listener, else `udp`. Over
+    `tls` the app is told SRTP `optional`, and each call to it is offered
+    SDES-SRTP;
+  - `ca_file` is a CA the app is handed over TLS, for a certificate that is
+    not publicly trusted.
 - **TLS.** For TLS, the call manager's `[sip] sips_bind`, `tls_cert_path`
   and `tls_key_path` must be set. The certificate must name the address the
   app is given.

@@ -34,6 +34,10 @@ public_url = "https://${HOST_IP}:8444"
 # registrar knows an address's phones by their username; a name needs the
 # tenant to claim it, docs/SINGLE-NODE-SETUP.md §9).
 sip_server = "${HOST_IP}"
+# The stack's own CA, handed to phone apps over TLS so they trust the call
+# manager's certificate (docs/NAT_AND_TLS.md §3.2). With a publicly trusted
+# certificate (install-certs.sh on D8) it is not needed, and is harmless.
+ca_file = "/var/lib/fcp/certs/ca.crt"
 
 [api.firmware]
 # Firmware images the platform administrator uploads (docs/PROVISIONING.md

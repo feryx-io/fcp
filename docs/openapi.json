@@ -64584,11 +64584,18 @@
               "string",
               "null"
             ],
-            "description": "Where every request goes when the domain is not the server's\naddress: `sip:<server>:<port>;transport=<transport>`."
+            "description": "Where every request goes: `sip:<server>:<port>;transport=<transport>`,\nthe server being the domain when nothing else is set. Always set\nsince v0.25.899, so the transport is in a URI the app dials\n(`docs/NAT_AND_TLS.md` §3.2)."
           },
           "transport": {
             "type": "string",
-            "description": "`udp`, `tcp` or `tls`."
+            "description": "`udp`, `tcp` or `tls`. Unless an operator chose one, `tls` when the\nserver presents a certificate on its SIP listener."
+          },
+          "ca_pem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The CA (PEM) the server's certificate chains to, over TLS, when that\nCA is not publicly trusted (`[api.provisioning] ca_file`): the app\ntrusts it beside the public roots."
           },
           "realm": {
             "type": "string",

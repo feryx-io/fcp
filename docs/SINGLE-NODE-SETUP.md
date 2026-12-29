@@ -140,7 +140,9 @@ such a deployment sets `[sip] realm` on the admin to the call managers'
 **What phones are told** (`[api.provisioning]`): `sip_server` (the
 address they register to; unset, the SIP realm, which is seldom an
 address phones can reach), `sip_port`, `sip_transport` (`udp`, `tcp` or
-`tls`), `ntp_server` and `public_url` (`docs/PROVISIONING.md` §5). Set
+`tls`; unset, phone apps are told `tls` once the call manager has a
+certificate), `ca_file` (a CA phone apps are handed over TLS),
+`ntp_server` and `public_url` (`docs/PROVISIONING.md` §5). Set
 `sip_server` before provisioning a real phone.
 
 **An unknown key is refused.** Every configuration section refuses a

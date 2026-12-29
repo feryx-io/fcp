@@ -26,7 +26,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | [webrtc-gateway](#webrtc-gateway) | `fcp-webrtc-gateway` | 79 | the store |
 | [tts](#tts) | `fcp-tts-server` | 36 | the store |
 | [presence](#presence) | `fcp-presence-server` | 66 | the store |
-| [admin](#admin) | `fcp-admin` | 133 | the store |
+| [admin](#admin) | `fcp-admin` | 134 | the store |
 | [events](#events) | `fcp-events-server` | 87 | the store |
 
 ## Shared keys
@@ -2615,11 +2615,12 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
+| `api.provisioning.ca_file` | string or none (path) |  | platform | live | A PEM file holding the CA the SIP listeners' certificates chain to, handed to phone apps over TLS when that CA is not publicly trusted (the compose stack's own `ca.crt`). Unset, none is handed out. |
 | `api.provisioning.ntp_server` | string or none |  | platform | live | The time server phones use; unset, `pool.ntp.org`. |
 | `api.provisioning.public_url` | string or none (url) |  | platform | live | Where phones reach this admin, e.g. `https://pbx.example.com`, for the `provisioning_url` a template can hand them. Unset, `[api.sso] public_url`, then the address the request came to. In the settings store it is `api.sso.public_url`, the platform's one public URL (`docs/CONFIGURATION_IN_DATABASE.md` §2.10). |
 | `api.provisioning.sip_port` | integer or none |  | platform | live | Its port; unset, 5061 for TLS and 5060 otherwise. |
 | `api.provisioning.sip_server` | string or none |  | platform | live | The address phones register to, e.g. `sip.example.com`; unset, the SIP realm. |
-| `api.provisioning.sip_transport` | string or none |  | platform | live | `udp` (the default), `tcp` or `tls`, in lower case. |
+| `api.provisioning.sip_transport` | string or none |  | platform | live | `udp`, `tcp` or `tls`, in lower case. Unset, phone apps are told `tls` when a call manager or registrar here presents a certificate on its SIP listener, and `udp` otherwise; templates are given `udp` (`docs/NAT_AND_TLS.md` §3.2). |
 
 ### `[api]`
 

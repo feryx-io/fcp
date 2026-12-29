@@ -1119,10 +1119,19 @@ pub struct ApiProvisioningConfig {
     #[setting(platform, live)]
     #[serde(default)]
     pub sip_port: Option<u16>,
-    /// `udp` (the default), `tcp` or `tls`, in lower case.
+    /// `udp`, `tcp` or `tls`, in lower case. Unset, phone apps are told
+    /// `tls` when a call manager or registrar here presents a certificate
+    /// on its SIP listener, and `udp` otherwise; templates are given `udp`
+    /// (`docs/NAT_AND_TLS.md` §3.2).
     #[setting(platform, live)]
     #[serde(default)]
     pub sip_transport: Option<String>,
+    /// A PEM file holding the CA the SIP listeners' certificates chain to,
+    /// handed to phone apps over TLS when that CA is not publicly trusted
+    /// (the compose stack's own `ca.crt`). Unset, none is handed out.
+    #[setting(platform, live, format = "path")]
+    #[serde(default)]
+    pub ca_file: Option<String>,
     /// The time server phones use; unset, `pool.ntp.org`.
     #[setting(platform, live)]
     #[serde(default)]
@@ -1138,21 +1147,41 @@ pub struct ApiProvisioningConfig {
 }
 
 impl ApiProvisioningConfig {
-    /// `udp`, `tcp` or `tls`.
+    /// `udp`, `tcp` or `tls`: the configured transport, else `udp`. What
+    /// templates are given; a phone app's is `fcp_api_core::sip_edge`'s.
     pub fn transport(&self) -> &str {
+        self.configured_transport().unwrap_or("udp")
+    }
+
+    /// The transport an operator set, if one was.
+    pub fn configured_transport(&self) -> Option<&str> {
         self.sip_transport
             .as_deref()
             .map(str::trim)
             .filter(|t| !t.is_empty())
-            .unwrap_or("udp")
     }
 
     pub fn port(&self) -> u16 {
-        self.sip_port.unwrap_or(if self.transport() == "tls" {
-            5061
-        } else {
-            5060
-        })
+        self.port_for(self.transport())
+    }
+
+    /// The configured port, else 5061 for TLS and 5060 otherwise.
+    pub fn port_for(&self, transport: &str) -> u16 {
+        self.sip_port
+            .unwrap_or(if transport == "tls" { 5061 } else { 5060 })
+    }
+
+    /// The CA handed to phone apps, read from `ca_file`.
+    pub fn ca_pem(&self) -> std::io::Result<Option<String>> {
+        match self
+            .ca_file
+            .as_deref()
+            .map(str::trim)
+            .filter(|f| !f.is_empty())
+        {
+            Some(file) => std::fs::read_to_string(file).map(Some),
+            None => Ok(None),
+        }
     }
 
     pub fn ntp_server(&self) -> &str {
