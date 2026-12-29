@@ -229,6 +229,9 @@ pub struct Hoteling {
     registrar: Option<Arc<FcpRegistrar>>,
     uac: Option<Arc<SipUserAgentClient>>,
     events: Option<Arc<dyn EventPublisher>>,
+    /// The node's flows, set once its SIP handler is made: a phone behind
+    /// NAT is told down the connection it registered over (#627).
+    flows: std::sync::OnceLock<Arc<crate::flow::FlowRegistry>>,
 }
 
 impl Hoteling {
@@ -238,7 +241,13 @@ impl Hoteling {
             registrar: None,
             uac: None,
             events: None,
+            flows: std::sync::OnceLock::new(),
         }
+    }
+
+    /// The node's flows, from its SIP handler (made after this).
+    pub fn set_flows(&self, flows: Arc<crate::flow::FlowRegistry>) {
+        let _ = self.flows.set(flows);
     }
 
     /// Reach the phones: their registrations, and a client to NOTIFY them.
@@ -373,7 +382,12 @@ impl Hoteling {
     }
 
     /// The registered contacts of a device.
-    async fn contacts(&self, device: &Device) -> Vec<sip_core::SipUri> {
+    /// Where the device's phones are, each with the connection it
+    /// registered over when this node holds it.
+    async fn contacts(
+        &self,
+        device: &Device,
+    ) -> Vec<(sip_core::SipUri, Option<crate::flow::Inbound>)> {
         let (Some(registrar), Some(sip_uri)) = (&self.registrar, device.sip_uri.as_deref()) else {
             return Vec::new();
         };
@@ -386,7 +400,15 @@ impl Hoteling {
         {
             Ok(bindings) => bindings
                 .iter()
-                .filter_map(|b| sip_core::SipUri::parse(&crate::ring_plan::contact_uri(b)).ok())
+                .filter_map(|b| {
+                    let uri = sip_core::SipUri::parse(&crate::ring_plan::contact_uri(b)).ok()?;
+                    let via = b
+                        .flow_token()
+                        .zip(self.flows.get())
+                        .and_then(|(token, flows)| flows.lookup(token))
+                        .map(crate::flow::Inbound::from);
+                    Some((uri, via))
+                })
                 .collect(),
             Err(e) => {
                 warn!(device_id = %device.id, error = %e, "Failed to read the host's registrations");
@@ -407,7 +429,14 @@ impl Hoteling {
             Ok(Some(device)) => device,
             _ => return,
         };
-        crate::device_sync::resync_device(uac, registrar, &self.storage, &device, None, true).await;
+        crate::device_sync::resync_device_from_here(
+            uac,
+            registrar,
+            &self.storage,
+            &device,
+            self.flows.get().map(|f| f.as_ref()),
+        )
+        .await;
     }
 
     /// The guest's message-waiting state, to the host.
@@ -432,15 +461,16 @@ impl Hoteling {
             status.urgent_new_messages,
             status.urgent_old_messages,
         );
-        for contact in self.contacts(device).await {
+        for (contact, via) in self.contacts(device).await {
             let (uac, body) = (Arc::clone(&uac), body.clone());
             tokio::spawn(async move {
                 let _ = uac
-                    .send_unsolicited_notify(
+                    .send_unsolicited_notify_on(
                         &contact,
                         "message-summary",
                         "application/simple-message-summary",
                         &body,
+                        via.as_ref(),
                     )
                     .await;
             });

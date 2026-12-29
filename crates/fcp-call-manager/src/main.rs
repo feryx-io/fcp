@@ -1968,6 +1968,8 @@ async fn run() -> Result<()> {
     }
 
     let handler = Arc::new(handler);
+    // Hoteling tells phones behind NAT down their flows (#627).
+    hoteling.set_flows(Arc::clone(handler.flow_registry()));
     // Push whose keys waited for the database: made once it answers.
     if let Some(file_push) = deferred_push {
         let (handler, store) = (Arc::clone(&handler), Arc::clone(&dyn_storage));

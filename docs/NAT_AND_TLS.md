@@ -282,6 +282,20 @@ ALG on and off, and the VVX over TLS.
   - The flow target's media latch was done in D8a
     (`tls_phones_behind_nat_hear_each_other`); certificate reload in
     `LIVE_SETTINGS.md` L1. NOTIFYs down flows are T1b.
+- T1b done (v0.25.898, siphon-rs v2026.12.29.1): NOTIFYs down flows.
+  - A subscription keeps the TCP or TLS connection its SUBSCRIBE came on,
+    and a refresh moves it (`fcp_sip::flow::Inbound`,
+    `SubscriberConnections`). Its NOTIFYs go down that connection while
+    it is open, and to the Contact once it is closed: presence, dialog
+    (BLF) and watcher-info, message-summary, and a shared line's
+    `call-info` and `line-seize`.
+  - Hoteling's resync and the guest's message waiting go down the flow
+    the host phone registered over when this node holds it, and directly
+    otherwise, as before (`device_sync::resync_device_from_here`).
+  - siphon-rs gained `send_request_via_flow` and
+    `send_unsolicited_notify_via_flow`, for NOTIFYs built by hand.
+  - Proved by `srtp.rs`
+    `a_tls_phone_behind_nat_is_told_its_lamps_and_its_messages`.
 
 ### Phase T2: TLS by default (fcp)
 - `/me/softphone`'s transport-bearing outbound proxy and CA; `tls` the

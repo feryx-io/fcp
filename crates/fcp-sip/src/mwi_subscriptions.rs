@@ -45,6 +45,9 @@ struct Subscription {
     contact: SipUri,
     cseq: AtomicU32,
     expires_at: std::sync::Mutex<Instant>,
+    /// The TCP or TLS connection its last SUBSCRIBE came on, which its
+    /// NOTIFYs go down while it is open (#627).
+    inbound: std::sync::Mutex<Option<crate::flow::Inbound>>,
 }
 
 impl Subscription {
@@ -139,14 +142,17 @@ impl MwiSubscriptions {
         handle: &sip_transaction::ServerTransactionHandle,
         peer: SocketAddr,
         transport: sip_transaction::TransportKind,
+        stream: Option<&tokio::sync::mpsc::Sender<bytes::Bytes>>,
     ) -> anyhow::Result<()> {
         let call_id = header(request, "Call-ID").unwrap_or_default();
+        let inbound = crate::flow::Inbound::of(stream, peer, transport);
         let expires = expires_of(request).unwrap_or(MAX_EXPIRES).min(MAX_EXPIRES);
 
         // A refresh or an end, inside a subscription we hold.
         if let Some(sub) = self.subs.get(&call_id).map(|s| Arc::clone(&s)) {
             *sub.expires_at.lock().expect("expiry") =
                 Instant::now() + Duration::from_secs(u64::from(expires));
+            *sub.inbound.lock().expect("inbound") = inbound;
             respond_ok(handle, request, Some(&sub.our_tag), expires).await?;
             let status = self.status(&sub.mailbox_id).await;
             if expires == 0 {
@@ -169,7 +175,7 @@ impl MwiSubscriptions {
             if let Some(mailbox_id) = self.vouched_for(request, peer, transport).await {
                 info!(call_id = %call_id, "A forgotten message-summary subscription taken up: refreshed from where its subscriber registered");
                 return self
-                    .answer(request, handle, mailbox_id, expires, Some(to_tag))
+                    .answer(request, handle, mailbox_id, expires, Some(to_tag), None)
                     .await;
             }
             info!(call_id = %call_id, "A message-summary refresh for no subscription here: 481");
@@ -213,7 +219,7 @@ impl MwiSubscriptions {
         };
         // With `expires` 0, a fetch (RFC 6665 §4.4.3): the counts once,
         // then over.
-        self.answer(request, handle, mailbox_id, expires, None)
+        self.answer(request, handle, mailbox_id, expires, None, inbound)
             .await
     }
 
@@ -226,6 +232,7 @@ impl MwiSubscriptions {
         mailbox_id: String,
         expires: u32,
         our_tag: Option<String>,
+        inbound: Option<crate::flow::Inbound>,
     ) -> anyhow::Result<()> {
         let (Some(contact), Some(from), Some(call_id)) = (
             contact_of(request).and_then(|c| SipUri::parse(&c).ok()),
@@ -248,6 +255,7 @@ impl MwiSubscriptions {
             expires_at: std::sync::Mutex::new(
                 Instant::now() + Duration::from_secs(u64::from(expires)),
             ),
+            inbound: std::sync::Mutex::new(inbound),
         });
         respond_ok(handle, request, Some(&sub.our_tag), expires).await?;
         let status = self.status(&sub.mailbox_id).await;
@@ -332,6 +340,7 @@ impl MwiSubscriptions {
             contact,
             cseq: AtomicU32::new(cseq),
             expires_at: std::sync::Mutex::new(now),
+            inbound: std::sync::Mutex::new(None),
         });
         info!(call_id = %call_id, "A forgotten message-summary subscription ended: deactivated");
         self.send_notify(&sub, "terminated;reason=deactivated", None);
@@ -381,12 +390,14 @@ impl MwiSubscriptions {
         let uac = Arc::clone(&self.uac);
         let target = sub.contact.clone();
         let mailbox = sub.mailbox_id.clone();
+        let via = sub
+            .inbound
+            .lock()
+            .expect("inbound")
+            .clone()
+            .filter(|i| i.is_open());
         tokio::spawn(async move {
-            match uac
-                .inner()
-                .send_request(request, sip_uac::integrated::RequestTarget::Uri(target))
-                .await
-            {
+            match uac.send_request_on(request, target, via.as_ref()).await {
                 Ok(r) if r.start_line().is_success() => {}
                 Ok(r) => {
                     debug!(mailbox_id = %mailbox, status = r.start_line().code(), "A message-summary NOTIFY was refused")

@@ -480,6 +480,92 @@ impl SipUserAgentClient {
             .await
     }
 
+    /// [`Self::send_unsolicited_notify`] down `via` when it is given: the
+    /// connection a phone registered or subscribed over, its only way in
+    /// behind NAT (#627).
+    pub async fn send_unsolicited_notify_on(
+        &self,
+        target: &sip_core::SipUri,
+        event: &str,
+        content_type: &str,
+        body: &str,
+        via: Option<&crate::flow::Inbound>,
+    ) -> Result<sip_core::Response> {
+        match via {
+            Some(via) => {
+                self.inner
+                    .send_unsolicited_notify_via_flow(
+                        target,
+                        event,
+                        content_type,
+                        body,
+                        Flow::new(via.stream.clone(), via.peer),
+                    )
+                    .await
+            }
+            None => {
+                self.send_unsolicited_notify(target, event, content_type, body)
+                    .await
+            }
+        }
+    }
+
+    /// [`Self::send_unsolicited_notify_with_state`] down `via` when it is
+    /// given.
+    pub async fn send_unsolicited_notify_with_state_on(
+        &self,
+        target: &sip_core::SipUri,
+        event: &str,
+        content_type: &str,
+        body: &str,
+        subscription_state: &str,
+        via: Option<&crate::flow::Inbound>,
+    ) -> Result<sip_core::Response> {
+        match via {
+            Some(via) => {
+                self.send_unsolicited_notify_with_state_via_flow(
+                    target,
+                    event,
+                    content_type,
+                    body,
+                    subscription_state,
+                    via.stream.clone(),
+                    via.peer,
+                )
+                .await
+            }
+            None => {
+                self.send_unsolicited_notify_with_state(
+                    target,
+                    event,
+                    content_type,
+                    body,
+                    subscription_state,
+                )
+                .await
+            }
+        }
+    }
+
+    /// A request the caller built (a NOTIFY inside a subscription it keeps)
+    /// sent to `target`, down `via` when it is given.
+    pub async fn send_request_on(
+        &self,
+        request: sip_core::Request,
+        target: sip_core::SipUri,
+        via: Option<&crate::flow::Inbound>,
+    ) -> Result<sip_core::Response> {
+        let target = sip_uac::integrated::RequestTarget::Uri(target);
+        match via {
+            Some(via) => {
+                self.inner
+                    .send_request_via_flow(request, target, Flow::new(via.stream.clone(), via.peer))
+                    .await
+            }
+            None => self.inner.send_request(request, target).await,
+        }
+    }
+
     /// Send an unsolicited NOTIFY (e.g., for MWI per RFC 3842).
     pub async fn send_unsolicited_notify(
         &self,

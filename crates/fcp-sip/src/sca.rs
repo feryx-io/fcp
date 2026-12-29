@@ -222,6 +222,9 @@ struct Subscription {
     expires_at: std::sync::Mutex<Instant>,
     /// For a `line-seize` subscription: the index it holds.
     seized: std::sync::Mutex<Option<u8>>,
+    /// The TCP or TLS connection its last SUBSCRIBE came on, which its
+    /// NOTIFYs go down while it is open (#627).
+    inbound: std::sync::Mutex<Option<crate::flow::Inbound>>,
 }
 
 impl Subscription {
@@ -401,12 +404,14 @@ impl Sca {
     // Subscriptions
     // ------------------------------------------------------------------
 
-    /// Answer a `call-info` or `line-seize` SUBSCRIBE from `source`.
+    /// Answer a `call-info` or `line-seize` SUBSCRIBE from `source`, which
+    /// came on `inbound` when over TCP or TLS.
     pub async fn handle_subscribe(
         &self,
         request: &Request,
         handle: &sip_transaction::ServerTransactionHandle,
         source: Option<std::net::IpAddr>,
+        inbound: Option<crate::flow::Inbound>,
     ) -> anyhow::Result<()> {
         let event = event_of(request).unwrap_or_default();
         let user = request_user(request).unwrap_or_default();
@@ -447,9 +452,10 @@ impl Sca {
         }
 
         if event == model::LINE_SEIZE_EVENT {
-            self.subscribe_seize(request, handle, &line).await
+            self.subscribe_seize(request, handle, &line, inbound).await
         } else {
-            self.subscribe_call_info(request, handle, &line).await
+            self.subscribe_call_info(request, handle, &line, inbound)
+                .await
         }
     }
 
@@ -458,6 +464,7 @@ impl Sca {
         request: &Request,
         handle: &sip_transaction::ServerTransactionHandle,
         line: &SharedLine,
+        inbound: Option<crate::flow::Inbound>,
     ) -> anyhow::Result<()> {
         let expires = expires_of(request)
             .unwrap_or(CALL_INFO_EXPIRES)
@@ -476,6 +483,7 @@ impl Sca {
         };
         *sub.expires_at.lock().expect("expiry") =
             Instant::now() + Duration::from_secs(u64::from(expires));
+        *sub.inbound.lock().expect("inbound") = inbound;
         respond_ok(handle, request, Some(&sub.our_tag), expires).await?;
         if expires == 0 {
             self.watchers.remove(&call_id);
@@ -505,6 +513,7 @@ impl Sca {
         request: &Request,
         handle: &sip_transaction::ServerTransactionHandle,
         line: &SharedLine,
+        inbound: Option<crate::flow::Inbound>,
     ) -> anyhow::Result<()> {
         let expires = expires_of(request)
             .unwrap_or(SEIZE_EXPIRES)
@@ -518,6 +527,7 @@ impl Sca {
                 return respond_ok(handle, request, None, 0).await;
             };
             self.seizes.remove(&call_id);
+            *sub.inbound.lock().expect("inbound") = inbound;
             respond_ok(handle, request, Some(&sub.our_tag), 0).await?;
             let index = *sub.seized.lock().expect("seized");
             if let Some(index) = index {
@@ -594,6 +604,7 @@ impl Sca {
         *sub.expires_at.lock().expect("expiry") =
             Instant::now() + Duration::from_secs(u64::from(expires));
         *sub.seized.lock().expect("seized") = Some(index);
+        *sub.inbound.lock().expect("inbound") = inbound;
         self.seizes.insert(call_id, Arc::clone(&sub));
         respond_ok(handle, request, Some(&sub.our_tag), expires).await?;
         info!(line = %line.number, index, "An appearance seized");
@@ -623,6 +634,7 @@ impl Sca {
             cseq: AtomicU32::new(0),
             expires_at: std::sync::Mutex::new(Instant::now()),
             seized: std::sync::Mutex::new(None),
+            inbound: std::sync::Mutex::new(None),
         }))
     }
 
@@ -646,12 +658,14 @@ impl Sca {
         let uac = Arc::clone(&self.uac);
         let target = sub.contact.clone();
         let number = sub.number.clone();
+        let via = sub
+            .inbound
+            .lock()
+            .expect("inbound")
+            .clone()
+            .filter(|i| i.is_open());
         tokio::spawn(async move {
-            match uac
-                .inner()
-                .send_request(request, sip_uac::integrated::RequestTarget::Uri(target))
-                .await
-            {
+            match uac.send_request_on(request, target, via.as_ref()).await {
                 Ok(r) if r.start_line().is_success() => {}
                 Ok(r) => {
                     debug!(line = %number, status = r.start_line().code(), "A shared-line NOTIFY was refused")

@@ -60,6 +60,109 @@ pub fn set_connection_lifetime(max_expires: u32, keepalive_secs: u64) {
     );
 }
 
+/// The TCP or TLS connection a request came in on, kept to send back down:
+/// a subscription's NOTIFYs go the way its SUBSCRIBE came (RFC 5626 §5.3,
+/// RFC 6665 §4.1.2.1), which is the only way to reach a phone behind NAT
+/// whose Contact names a private address (#627). UDP has none.
+#[derive(Clone, Debug)]
+pub struct Inbound {
+    /// The connection's writer.
+    pub stream: mpsc::Sender<Bytes>,
+    /// The address it came from.
+    pub peer: SocketAddr,
+}
+
+impl Inbound {
+    /// The connection a request arrived on, if it came over TCP or TLS.
+    pub fn of(
+        stream: Option<&mpsc::Sender<Bytes>>,
+        peer: SocketAddr,
+        transport: sip_transaction::TransportKind,
+    ) -> Option<Self> {
+        match transport {
+            sip_transaction::TransportKind::Tcp | sip_transaction::TransportKind::Tls => stream
+                .map(|stream| Self {
+                    stream: stream.clone(),
+                    peer,
+                }),
+            _ => None,
+        }
+    }
+
+    /// Whether the connection is still open, so a request can go down it.
+    pub fn is_open(&self) -> bool {
+        !self.stream.is_closed()
+    }
+}
+
+impl From<FlowInfo> for Inbound {
+    fn from(flow: FlowInfo) -> Self {
+        Self {
+            stream: flow.stream,
+            peer: flow.peer_addr,
+        }
+    }
+}
+
+/// The connections each subscription's SUBSCRIBE came on, by the
+/// subscription's key: written at each SUBSCRIBE, so a refresh from a new
+/// connection moves it, and read at each NOTIFY. A closed connection is let
+/// go of when read, so its NOTIFYs go to the Contact as before.
+#[derive(Clone, Debug, Default)]
+pub struct SubscriberConnections {
+    by_key: std::sync::Arc<DashMap<String, Inbound>>,
+}
+
+impl SubscriberConnections {
+    /// Nothing kept yet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The subscription `key`'s SUBSCRIBE came on `inbound`: kept, or
+    /// forgotten when it came over UDP.
+    pub fn arrived(&self, key: &str, inbound: Option<Inbound>) {
+        match inbound {
+            Some(inbound) => {
+                self.by_key.insert(key.to_string(), inbound);
+            }
+            None => {
+                self.by_key.remove(key);
+            }
+        }
+        // Now and then, the subscriptions whose phone closed its connection.
+        if self.by_key.len() % 64 == 0 {
+            self.by_key.retain(|_, inbound| inbound.is_open());
+        }
+    }
+
+    /// The open connection for subscription `key`, if there is one.
+    pub fn get(&self, key: &str) -> Option<Inbound> {
+        let inbound = self.by_key.get(key).map(|e| e.value().clone())?;
+        if inbound.is_open() {
+            Some(inbound)
+        } else {
+            self.by_key.remove(key);
+            None
+        }
+    }
+
+    /// The subscription `key` ended.
+    pub fn ended(&self, key: &str) {
+        self.by_key.remove(key);
+    }
+
+    /// How many are kept.
+    pub fn len(&self) -> usize {
+        self.by_key.len()
+    }
+
+    /// Whether none are.
+    pub fn is_empty(&self) -> bool {
+        self.by_key.is_empty()
+    }
+}
+
 /// Information about a flow connection.
 #[derive(Clone)]
 pub struct FlowInfo {
@@ -308,6 +411,33 @@ mod tests {
 
         // Channel is closed, should be invalid
         assert!(!registry.is_valid(&token));
+    }
+
+    #[test]
+    fn a_subscription_keeps_the_open_connection_it_came_on() {
+        let (tx, rx) = mpsc::channel::<Bytes>(1);
+        let peer: SocketAddr = "198.51.100.7:49152".parse().unwrap();
+        let connections = SubscriberConnections::new();
+        assert!(Inbound::of(Some(&tx), peer, sip_transaction::TransportKind::Udp).is_none());
+
+        connections.arrived(
+            "sub-1",
+            Inbound::of(Some(&tx), peer, sip_transaction::TransportKind::Tls),
+        );
+        assert_eq!(connections.get("sub-1").map(|i| i.peer), Some(peer));
+
+        // A refresh over UDP forgets it.
+        connections.arrived("sub-1", None);
+        assert!(connections.get("sub-1").is_none());
+
+        // A closed connection is let go of when read.
+        connections.arrived(
+            "sub-2",
+            Inbound::of(Some(&tx), peer, sip_transaction::TransportKind::Tcp),
+        );
+        drop(rx);
+        assert!(connections.get("sub-2").is_none());
+        assert!(connections.is_empty());
     }
 
     #[tokio::test]
