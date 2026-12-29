@@ -1,6 +1,8 @@
 # SIPREC: calls recorded to a recording server
 
-Designed 2026-12-29. Status: proposed, questions open (§7).
+Designed 2026-12-29. The questions (§7) were agreed the same day on
+every recommendation; there is no real SRS to test against (Q9). S0 is
+under way.
 
 SIPREC (RFC 7866, with RFC 7865 metadata) is how a session border
 controller or a PBX hands a call's media to a recording server (an SRS:
@@ -215,7 +217,7 @@ bump).
 
 ## 7. Questions
 
-Each with a recommendation.
+Each with a recommendation; all agreed on it 2026-12-29.
 
 - **Q1. Where SIPREC runs.** Every node that anchors the call (call
   manager and SBC) through one `fcp_sip::siprec`, or the SBC only.
@@ -238,8 +240,8 @@ Each with a recommendation.
   `srtp = required` to refuse plain. *Recommended: as stated.*
 - **Q7. FCP as an SRS.** *Recommended: not now.*
 - **Q8. Video and rooms.** *Recommended: not now* (§6).
-- **Q9. A real SRS to test against by hand.** Does the owner have one?
-  Without one, the stand-in and the RFC's schema are the proof.
+- **Q9. A real SRS to test against by hand.** None (agreed 2026-12-29):
+  the stand-in and the RFC's schema are the proof.
 - **Q10. forge-siprec's SIP and forker.** FCP uses neither. *Recommended:*
   leave them to forge-api, and say so in the crate's docs.
 
