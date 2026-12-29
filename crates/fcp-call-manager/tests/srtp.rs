@@ -5,10 +5,11 @@
 //! heard and hears whichever end of the call it is. Skipped without
 //! `FCP_TEST_DATABASE_URL`.
 
+use fcp_core::storage::{CredentialStore, LineBindingStore, PhoneNumberStore, VoicemailStore};
 use fcp_testkit::certs::ClusterCa;
 use fcp_testkit::media::allocate_rtp_range;
 use fcp_testkit::smoke::{loopback, toml_path};
-use fcp_testkit::{free_port, Phone, Seed, Service, TestDatabase};
+use fcp_testkit::{free_port, Phone, PhoneEvent, Seed, Service, TestDatabase};
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -51,6 +52,9 @@ local_ip = "127.0.0.1"
 [registrar]
 auth_enabled = true
 realm = "{REALM}"
+
+[presence]
+enabled = true
 
 [storage]
 database_url = "{db}"
@@ -348,6 +352,153 @@ async fn the_callee_holds_and_hangs_up_a_tls_caller_behind_nat() {
         let logs = service.kill().await;
         panic!("Alice never heard the call end\n{logs}");
     }
+
+    service.stop().await;
+    db.drop_db().await;
+}
+
+/// The body of the next NOTIFY of `event`, in the subscription `call_id`
+/// when given (presence's NOTIFYs carry a Call-ID of their own).
+async fn notified(phone: &Phone, call_id: Option<&str>, event: &str) -> Option<String> {
+    let deadline = tokio::time::Instant::now() + SOON;
+    while tokio::time::Instant::now() < deadline {
+        if let Some(PhoneEvent::Notify {
+            call_id: theirs,
+            event: package,
+            body,
+            ..
+        }) = phone.next_event(Duration::from_millis(250)).await
+        {
+            if call_id.is_none_or(|c| c == theirs) && package.starts_with(event) {
+                return Some(body);
+            }
+        }
+    }
+    None
+}
+
+/// A desk phone on TLS behind a router names a LAN address in its
+/// Contact, so a subscription's NOTIFYs reach it only down the connection
+/// its SUBSCRIBE came on (#627, T1b): its lamp for a colleague, lit when
+/// the colleague is rung, and its own message waiting. They went to the
+/// Contact and never arrived.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_tls_phone_behind_nat_is_told_its_lamps_and_its_messages() {
+    let Some(Stack {
+        service,
+        seed,
+        db,
+        udp,
+        tls,
+        ca,
+        _dir,
+    }) = stack().await
+    else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let alice = seed.user("alice", "alice-pw", "1001").await;
+    let bob = seed.user("bob", "bob-pw", "1002").await;
+    let carol = seed.user("carol", "carol-pw", "1003").await;
+
+    // Alice has a mailbox with one new message.
+    let storage = seed.storage();
+    let row = storage
+        .get_user_in_tenant("alice", &seed.tenant_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let number = fcp_core::PhoneNumber::new("+15125550401".into(), seed.tenant_id).unwrap();
+    let binding = fcp_core::LineBinding::new(
+        number.id,
+        Some(row.id),
+        fcp_core::BindingType::User,
+        seed.tenant_id,
+    );
+    let mailbox = fcp_core::VoicemailMailbox::new(
+        seed.tenant_id,
+        row.id,
+        binding.id,
+        "1001".into(),
+        "1234".into(),
+    );
+    let mailbox_id = mailbox.id.to_string();
+    storage.put_phone_number(number).await.unwrap();
+    storage.put_line_binding(binding).await.unwrap();
+    storage.put_mailbox(mailbox).await.unwrap();
+    storage
+        .put_message(fcp_core::VoicemailMessage::new(
+            mailbox_id,
+            "sip:+15125550901@pstn".into(),
+            10,
+            _dir.path().join("m1.wav"),
+        ))
+        .await
+        .unwrap();
+
+    // Alice names an address she is not at; she connects from 127.0.0.1.
+    let lan: std::net::IpAddr = "127.0.0.9".parse().unwrap();
+    let alice_phone = Phone::behind_nat_tls(
+        "127.0.0.1:0",
+        lan,
+        &alice.username,
+        &alice.password,
+        REALM,
+        tls,
+        &ca.ca_path,
+    )
+    .await
+    .unwrap();
+    assert_eq!(alice_phone.register().await.unwrap(), 200);
+    let bob_phone = Phone::new(&bob.username, &bob.password, REALM, udp)
+        .await
+        .unwrap();
+    assert_eq!(bob_phone.register().await.unwrap(), 200);
+    let carol_phone = Phone::new(&carol.username, &carol.password, REALM, udp)
+        .await
+        .unwrap();
+    assert_eq!(carol_phone.register().await.unwrap(), 200);
+
+    // Her messages, at once.
+    let messages = alice_phone
+        .subscribe(&alice.username, "message-summary", 600, None)
+        .await
+        .unwrap();
+    assert_eq!(messages.code, 200, "the message-summary subscription");
+    let Some(body) = notified(&alice_phone, Some(&messages.call_id), "message-summary").await
+    else {
+        let logs = service.kill().await;
+        panic!("Alice was never told her messages\n{logs}");
+    };
+    assert!(body.contains("Messages-Waiting: yes"), "{body}");
+
+    // Bob's lamp: idle at once, then lit while Carol rings him.
+    let lamp = alice_phone
+        .subscribe(&bob.extension, "dialog", 600, None)
+        .await
+        .unwrap();
+    assert_eq!(lamp.code, 200, "the dialog subscription");
+    if notified(&alice_phone, None, "dialog").await.is_none() {
+        let logs = service.kill().await;
+        panic!("Alice was never shown Bob's lamp\n{logs}");
+    }
+    let call = carol_phone.call(&bob.extension).await.unwrap();
+    let Some(_ringing) = bob_phone.incoming(SOON).await else {
+        let logs = service.kill().await;
+        panic!("Bob's phone did not ring\n{logs}");
+    };
+    let deadline = tokio::time::Instant::now() + SOON;
+    let mut lit = false;
+    while !lit && tokio::time::Instant::now() < deadline {
+        lit = notified(&alice_phone, None, "dialog")
+            .await
+            .is_some_and(|body| body.contains("<state>early</state>") || body.contains(">early<"));
+    }
+    if !lit {
+        let logs = service.kill().await;
+        panic!("Bob's lamp never lit on Alice's phone\n{logs}");
+    }
+    drop(call);
 
     service.stop().await;
     db.drop_db().await;

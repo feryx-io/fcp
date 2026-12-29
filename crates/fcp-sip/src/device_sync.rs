@@ -425,6 +425,32 @@ pub async fn resync_device(
     flows: Option<&crate::flow::FlowRegistry>,
     flowless: bool,
 ) -> usize {
+    resync_device_reaching(uac, registrar, storage, device, flows, flowless, false).await
+}
+
+/// [`resync_device`] from one node alone, which sends down the flows it
+/// holds and directly to every other contact, a flow another node holds
+/// included, as before flows were used: hoteling, whose session ends on
+/// one node (#627).
+pub async fn resync_device_from_here(
+    uac: &Arc<SipUserAgentClient>,
+    registrar: &FcpRegistrar,
+    storage: &DynStorage,
+    device: &Device,
+    flows: Option<&crate::flow::FlowRegistry>,
+) -> usize {
+    resync_device_reaching(uac, registrar, storage, device, flows, true, true).await
+}
+
+async fn resync_device_reaching(
+    uac: &Arc<SipUserAgentClient>,
+    registrar: &FcpRegistrar,
+    storage: &DynStorage,
+    device: &Device,
+    flows: Option<&crate::flow::FlowRegistry>,
+    flowless: bool,
+    others_directly: bool,
+) -> usize {
     let event = resync_event(device.vendor);
     let mut sent = 0;
     for (contact, token) in device_contacts(registrar, storage, device).await {
@@ -432,6 +458,7 @@ pub async fn resync_device(
             (Some(token), Some(flows)) => match flows.lookup(token) {
                 Some(info) => Some(info),
                 // Another node's connection.
+                None if others_directly => None,
                 None => continue,
             },
             (None, Some(_)) if !flowless => continue,

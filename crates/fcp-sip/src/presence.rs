@@ -42,11 +42,15 @@ pub trait PresenceHandler: Send + Sync {
     /// `source` is the address the request arrived from: a digest refused
     /// on this node's own challenge counts toward blocking it
     /// ([`crate::auth_block`]).
+    ///
+    /// `inbound` is the TCP or TLS connection it came on: the
+    /// subscription's NOTIFYs go down it while it is open (#627).
     async fn handle_subscribe(
         &self,
         request: &sip_core::Request,
         handle: &sip_transaction::ServerTransactionHandle,
         source: Option<std::net::IpAddr>,
+        inbound: Option<crate::flow::Inbound>,
     ) -> Result<()>;
 
     /// Handle a PUBLISH request for `event: presence` (RFC 3903).
@@ -200,6 +204,9 @@ pub struct SipPresenceHandler {
     /// laid on an address before its first watcher is told, and asked by
     /// hunt groups.
     people: Option<Arc<crate::person_presence::PeopleOnPhones>>,
+    /// The TCP or TLS connection each subscription's SUBSCRIBE came on,
+    /// by subscription id: its NOTIFYs go down it (#627).
+    connections: crate::flow::SubscriberConnections,
 }
 
 /// The presence handler's rate limiters. A presentity has limits of its
@@ -332,6 +339,8 @@ struct SubscribeContext {
     expires: u32,
     /// Whose presence this is: the presentity's tenant.
     tenant_id: TenantId,
+    /// The TCP or TLS connection the SUBSCRIBE came on.
+    inbound: Option<crate::flow::Inbound>,
 }
 
 impl SipPresenceHandler {
@@ -355,6 +364,7 @@ impl SipPresenceHandler {
             admission: None,
             deliveries: Arc::new(dashmap::DashMap::new()),
             people: None,
+            connections: crate::flow::SubscriberConnections::new(),
         }
     }
 
@@ -381,16 +391,17 @@ impl SipPresenceHandler {
         let uac = Arc::clone(&self.uac);
         let presence = self.presence.clone();
         let deliveries = Arc::clone(&self.deliveries);
+        let connections = self.connections.clone();
         let ours = tx.clone();
         tokio::spawn(async move {
             loop {
                 match tokio::time::timeout(DELIVERY_IDLE, rx.recv()).await {
-                    Ok(Some(d)) => deliver(&uac, &presence, &d).await,
+                    Ok(Some(d)) => deliver(&uac, &presence, &connections, &d).await,
                     Ok(None) => return,
                     Err(_) => {
                         deliveries.remove_if(&key, |_, tx| tx.same_channel(&ours));
                         while let Ok(d) = rx.try_recv() {
-                            deliver(&uac, &presence, &d).await;
+                            deliver(&uac, &presence, &connections, &d).await;
                         }
                         return;
                     }
@@ -545,6 +556,7 @@ impl SipPresenceHandler {
             admission: self.admission.clone(),
             deliveries: Arc::clone(&self.deliveries),
             people: self.people.clone(),
+            connections: self.connections.clone(),
         }
     }
 
@@ -957,6 +969,7 @@ impl SipPresenceHandler {
         send_notify(
             &self.uac,
             &self.presence,
+            &self.connections,
             watcher,
             subscription_state,
             event,
@@ -997,6 +1010,7 @@ impl SipPresenceHandler {
             contact_uri,
             expires,
             tenant_id: self.tenant_id,
+            inbound: None,
         })
     }
 
@@ -1104,6 +1118,7 @@ impl SipPresenceHandler {
         ) {
             warn!(error = %e, "Failed to refresh existing watcher");
         }
+        self.connections.arrived(sub_id, ctx.inbound.clone());
 
         let mut response = sip_uas::UserAgentServer::create_response(request, 200, "OK");
         let _ = response.headers_mut().push(
@@ -1185,6 +1200,8 @@ impl SipPresenceHandler {
         };
 
         self.presence.add_winfo_watcher(watcher.clone());
+        self.connections
+            .arrived(&watcher.subscription_id, ctx.inbound.clone());
 
         let mut response = sip_uas::UserAgentServer::create_response(request, 200, "OK");
         let _ = response.headers_mut().push(
@@ -1273,6 +1290,9 @@ impl SipPresenceHandler {
             return Ok(());
         }
 
+        self.connections
+            .arrived(&watcher.subscription_id, ctx.inbound.clone());
+
         let mut response = sip_uas::UserAgentServer::create_response(request, 200, "OK");
         let _ = response.headers_mut().push(
             smol_str::SmolStr::new("Expires"),
@@ -1301,6 +1321,7 @@ impl SipPresenceHandler {
 async fn send_notify(
     uac: &Arc<SipUserAgentClient>,
     presence: &PresenceManager,
+    connections: &crate::flow::SubscriberConnections,
     watcher: &Watcher,
     subscription_state: &str,
     event: &str,
@@ -1312,13 +1333,19 @@ async fn send_notify(
 
     let (base_delay_ms, _, _) = presence.retry_config();
 
+    // Down the connection the SUBSCRIBE came on, while it is open.
+    let via = connections.get(&watcher.subscription_id);
+    if subscription_state.starts_with("terminated") {
+        connections.ended(&watcher.subscription_id);
+    }
     match uac
-        .send_unsolicited_notify_with_state(
+        .send_unsolicited_notify_with_state_on(
             &target_uri,
             event,
             content_type,
             body,
             subscription_state,
+            via.as_ref(),
         )
         .await
     {
@@ -1399,10 +1426,16 @@ async fn send_notify(
 }
 
 /// A queued NOTIFY delivered; a failure is the watcher's alone.
-async fn deliver(uac: &Arc<SipUserAgentClient>, presence: &PresenceManager, d: &Delivery) {
+async fn deliver(
+    uac: &Arc<SipUserAgentClient>,
+    presence: &PresenceManager,
+    connections: &crate::flow::SubscriberConnections,
+    d: &Delivery,
+) {
     if let Err(e) = send_notify(
         uac,
         presence,
+        connections,
         &d.watcher,
         &d.subscription_state,
         d.event,
@@ -1426,8 +1459,10 @@ impl PresenceHandler for SipPresenceHandler {
         request: &sip_core::Request,
         handle: &sip_transaction::ServerTransactionHandle,
         source: Option<std::net::IpAddr>,
+        inbound: Option<crate::flow::Inbound>,
     ) -> Result<()> {
         let mut ctx = self.parse_subscribe_context(request)?;
+        ctx.inbound = inbound;
         ctx.tenant_id = match self.tenant_of(&ctx.presentity_aor).await {
             Some(tenant) => tenant,
             None => {

@@ -3549,11 +3549,14 @@ impl SipMessageHandler {
                     handle.send_final(response).await;
                     return Ok(());
                 }
+                // The connection it came on, which its NOTIFYs go down
+                // (#627).
+                let inbound = crate::flow::Inbound::of(stream.as_ref(), peer, transport);
                 // Message waiting (RFC 3842), in or out of dialog.
                 if let Some(subs) = &self.mwi_subscriptions {
                     if crate::mwi_subscriptions::MwiSubscriptions::handles_event(request) {
                         if let Err(e) = subs
-                            .handle_subscribe(request, handle, peer, transport)
+                            .handle_subscribe(request, handle, peer, transport, stream.as_ref())
                             .await
                         {
                             warn!(error = %e, "A message-summary SUBSCRIBE failed");
@@ -3568,7 +3571,9 @@ impl SipMessageHandler {
                 // `docs/ENTERPRISE_CALLING.md` §3.9), in or out of dialog.
                 if let Some(sca) = &self.sca {
                     if crate::sca::Sca::handles_event(request) {
-                        if let Err(e) = sca.handle_subscribe(request, handle, Some(peer.ip())).await
+                        if let Err(e) = sca
+                            .handle_subscribe(request, handle, Some(peer.ip()), inbound.clone())
+                            .await
                         {
                             warn!(error = %e, "A shared-line SUBSCRIBE failed");
                             let response =
@@ -3581,7 +3586,7 @@ impl SipMessageHandler {
                 // Check presence handler first (RFC 3856 presence, RFC 4235 dialog/BLF)
                 if let Some(pres) = self.presence() {
                     if let Ok(()) = pres
-                        .handle_subscribe(request, handle, Some(peer.ip()))
+                        .handle_subscribe(request, handle, Some(peer.ip()), inbound)
                         .await
                     {
                         return Ok(());
