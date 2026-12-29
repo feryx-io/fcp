@@ -148,6 +148,12 @@ pub struct CompliancePolicy {
     /// is recorded, for regimes that require a continuing notice.
     #[serde(default)]
     pub recording_notice_interval_secs: Option<u32>,
+    /// Where the tenant's recordings go when what starts one does not say
+    /// (`docs/SIPREC.md` §4.3): a user's or a number's automatic recording,
+    /// the platform's, one asked for on demand, a flow or an API start
+    /// that names none. Never empty.
+    #[serde(default = "crate::recording::default_recording_destinations")]
+    pub recording_destinations: Vec<crate::recording::RecordingDestination>,
     /// Days a subject request may take from receipt to answer.
     #[serde(default = "default_subject_request_days")]
     pub subject_request_days: u32,
@@ -180,6 +186,7 @@ impl CompliancePolicy {
             recording_consent_prompt_id: None,
             recording_consent_on_failure: ConsentFailureAction::Record,
             recording_notice_interval_secs: None,
+            recording_destinations: crate::recording::default_recording_destinations(),
             subject_request_days: crate::subject_request::DEFAULT_REQUEST_DAYS,
             cdr_erasure: CdrErasure::Pseudonymise,
             updated_at: SystemTime::now(),

@@ -8,7 +8,7 @@ from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
 
-from ..models.media_recording_destination import MediaRecordingDestination
+from ..models.recording_destination import RecordingDestination
 from ..types import UNSET, Unset
 from typing import cast
 
@@ -28,13 +28,14 @@ class StartRecordingRequest:
             path (None | str | Unset): Where the recording is written, under the tenant's directory; the
                 extension picks the format (`.wav` or `.opus`). Absent: a WAV file
                 under the tenant and the day, named for the call.
-            destinations (list[MediaRecordingDestination] | None | Unset): Where the recording goes: a file on the node, the
+            destinations (list[RecordingDestination] | None | Unset): Where the recording goes: a file on the node, the
                 platform's SIPREC
-                recording server (`docs/SIPREC.md`), or both. Absent: a file.
+                recording servers (`docs/SIPREC.md`), or both. Absent: the tenant's
+                `recording_destinations` (a file unless the tenant says otherwise).
      """
 
     path: None | str | Unset = UNSET
-    destinations: list[MediaRecordingDestination] | None | Unset = UNSET
+    destinations: list[RecordingDestination] | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -88,7 +89,7 @@ class StartRecordingRequest:
         path = _parse_path(d.pop("path", UNSET))
 
 
-        def _parse_destinations(data: object) -> list[MediaRecordingDestination] | None | Unset:
+        def _parse_destinations(data: object) -> list[RecordingDestination] | None | Unset:
             if data is None:
                 return data
             if isinstance(data, Unset):
@@ -99,7 +100,7 @@ class StartRecordingRequest:
                 destinations_type_0 = []
                 _destinations_type_0 = data
                 for destinations_type_0_item_data in (_destinations_type_0):
-                    destinations_type_0_item = MediaRecordingDestination(destinations_type_0_item_data)
+                    destinations_type_0_item = RecordingDestination(destinations_type_0_item_data)
 
 
 
@@ -108,7 +109,7 @@ class StartRecordingRequest:
                 return destinations_type_0
             except (TypeError, ValueError, AttributeError, KeyError):
                 pass
-            return cast(list[MediaRecordingDestination] | None | Unset, data)
+            return cast(list[RecordingDestination] | None | Unset, data)
 
         destinations = _parse_destinations(d.pop("destinations", UNSET))
 

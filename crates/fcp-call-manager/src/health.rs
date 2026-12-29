@@ -661,8 +661,9 @@ fn recording_error_response(e: fcp_sip::recording::RecordingError) -> Response {
         | E::NotStartedByUser
         | E::ConsentRefused
         | E::NoRecordingServer => StatusCode::CONFLICT,
-        // The recording server refused or did not answer.
-        E::Siprec(_) => StatusCode::BAD_GATEWAY,
+        // The recording servers refused or did not answer; when the
+        // recording was required, the call has been ended too.
+        E::Siprec(_) | E::Required(_) => StatusCode::BAD_GATEWAY,
         E::Media(_) | E::NotRegistered(_) => StatusCode::INTERNAL_SERVER_ERROR,
     };
     (status, Json(serde_json::json!({"error": e.to_string()}))).into_response()
@@ -692,10 +693,11 @@ async fn start_call_recording_handler(
             }
         }
     };
+    // None: the tenant's `recording_destinations`.
     let destinations = match &req.destinations {
-        None => fcp_sip::recording::Destinations::FILE,
+        None => None,
         Some(names) => match fcp_sip::recording::Destinations::parse(names) {
-            Ok(d) => d,
+            Ok(d) => Some(d),
             Err(e) => {
                 return (
                     StatusCode::BAD_REQUEST,

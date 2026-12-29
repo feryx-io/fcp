@@ -271,7 +271,6 @@ from .me_message_response import MeMessageResponse
 from .me_set_greeting_active_request import MeSetGreetingActiveRequest
 from .me_update_message_request import MeUpdateMessageRequest
 from .media_preferences import MediaPreferences
-from .media_recording_destination import MediaRecordingDestination
 from .media_recording_response import MediaRecordingResponse
 from .media_siprec_recording import MediaSiprecRecording
 from .meeting_response import MeetingResponse
@@ -648,6 +647,7 @@ from .rate_plan_response import RatePlanResponse
 from .rate_response import RateResponse
 from .readiness_response import ReadinessResponse
 from .readiness_summary import ReadinessSummary
+from .recording_destination import RecordingDestination
 from .recording_response import RecordingResponse
 from .recovery_codes import RecoveryCodes
 from .redirect_request import RedirectRequest
@@ -1199,7 +1199,6 @@ __all__ = (
     "MailboxResponse",
     "MailboxStatsResponse",
     "MediaPreferences",
-    "MediaRecordingDestination",
     "MediaRecordingResponse",
     "MediaSiprecRecording",
     "MeetingResponse",
@@ -1582,6 +1581,7 @@ __all__ = (
     "RateResponse",
     "ReadinessResponse",
     "ReadinessSummary",
+    "RecordingDestination",
     "RecordingResponse",
     "RecoveryCodes",
     "RedirectionAccountResponse",

@@ -73,6 +73,9 @@ pub struct PolicyResponse {
     pub recording_consent_on_failure: String,
     /// A notice tone every this many seconds while a call is recorded.
     pub recording_notice_interval_secs: Option<u32>,
+    /// Where the tenant's recordings go when what starts one does not say:
+    /// `file`, `siprec` (the platform's recording servers), or both.
+    pub recording_destinations: Vec<fcp_core::recording::RecordingDestination>,
     /// Days the tenant gives itself to answer a subject request.
     pub subject_request_days: u32,
     /// `pseudonymise` or `delete`: what an erasure does to call records.
@@ -119,6 +122,7 @@ impl PolicyResponse {
             recording_consent_prompt_id: p.recording_consent_prompt_id,
             recording_consent_on_failure: p.recording_consent_on_failure.as_str().to_string(),
             recording_notice_interval_secs: p.recording_notice_interval_secs,
+            recording_destinations: p.recording_destinations,
             subject_request_days: p.subject_request_days,
             cdr_erasure: p.cdr_erasure.as_str().to_string(),
             cdr_archive_required: p.cdr_archive_required,
@@ -157,6 +161,8 @@ pub struct UpdatePolicyRequest {
     pub recording_consent_on_failure: Option<String>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub recording_notice_interval_secs: Option<Option<u32>>,
+    /// Not empty; each at most once.
+    pub recording_destinations: Option<Vec<fcp_core::recording::RecordingDestination>>,
     pub subject_request_days: Option<u32>,
     pub cdr_erasure: Option<String>,
     pub cdr_archive_required: Option<bool>,
@@ -357,6 +363,17 @@ pub async fn update_policy(
             }
         }
         policy.recording_notice_interval_secs = interval;
+    }
+    if let Some(destinations) = req.recording_destinations {
+        let mut unique = destinations.clone();
+        unique.sort_by_key(|d| d.as_str());
+        unique.dedup();
+        if destinations.is_empty() || unique.len() != destinations.len() {
+            return Err(ApiError::BadRequest(
+                "recording_destinations must name 'file', 'siprec' or both, each once".to_string(),
+            ));
+        }
+        policy.recording_destinations = destinations;
     }
     if policy.recording_consent == RecordingConsentMode::Announce
         && policy.recording_consent_prompt_id.is_none()

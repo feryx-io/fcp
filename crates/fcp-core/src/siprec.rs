@@ -24,6 +24,12 @@ pub struct RecordingServer {
 
     /// Selection priority (lower = higher priority).
     pub priority: u32,
+
+    /// A call recorded to SIPREC ends when no server takes it, if any
+    /// enabled server says so (`docs/SIPREC.md` §7, Q5): fail closed, for
+    /// a regulated tenant. Otherwise the call goes on unrecorded.
+    #[serde(default)]
+    pub required: bool,
 }
 
 /// A selective recording rule that matches calls by caller/callee pattern,
@@ -192,8 +198,15 @@ mod tests {
             uri: "sip:rec@example.com".into(),
             enabled: true,
             priority: 1,
+            required: false,
         };
         assert!(server.validate("s").is_ok());
+        // A row written before `required` existed reads as fail open.
+        let old: RecordingServer = serde_json::from_value(serde_json::json!({
+            "name": "rec", "uri": "sip:rec@example.com", "enabled": true, "priority": 1
+        }))
+        .unwrap();
+        assert!(!old.required);
         let mut bad = server.clone();
         bad.uri = "http://x".into();
         assert!(bad.validate("s").is_err());

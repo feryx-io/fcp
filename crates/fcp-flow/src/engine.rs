@@ -573,6 +573,7 @@ impl FlowEngine {
             NodeType::StartRecording {
                 format,
                 variable,
+                destinations,
                 next,
                 on_error,
             } => {
@@ -585,6 +586,7 @@ impl FlowEngine {
                 Ok(FlowExecutionResult::WaitingForRecording {
                     format: *format,
                     variable: variable.clone(),
+                    destinations: destinations.clone(),
                     next: next.clone(),
                     on_error: on_error.clone(),
                 })
@@ -1324,6 +1326,8 @@ pub enum FlowExecutionResult {
     WaitingForRecording {
         format: crate::schema::RecordingFormat,
         variable: String,
+        /// Where it goes; `None`: the tenant's destinations.
+        destinations: Option<Vec<fcp_core::recording::RecordingDestination>>,
         next: String,
         on_error: Option<String>,
     },

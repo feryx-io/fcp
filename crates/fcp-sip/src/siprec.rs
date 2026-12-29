@@ -219,6 +219,11 @@ impl SiprecSession {
         &self.server
     }
 
+    /// The media session the forks are on.
+    pub fn media_session(&self) -> fcp_core::CallId {
+        self.media_session
+    }
+
     /// The recording dialog's Call-ID.
     pub fn sip_call_id(&self) -> String {
         self.dialog.id().call_id().to_string()
@@ -245,15 +250,40 @@ impl SiprecSession {
 
     /// End the recording: BYE to the server, the forks' ports back.
     pub async fn stop(self, uac: &SipUserAgentClient, media: &MediaManager) {
+        self.remove_forks(media).await;
+        match tokio::time::timeout(Duration::from_secs(5), uac.bye(&self.dialog)).await {
+            Ok(Ok(_)) => info!(server = %self.server, "SIPREC recording ended"),
+            Ok(Err(e)) => warn!(server = %self.server, error = %e, "The recording BYE failed"),
+            Err(_) => warn!(server = %self.server, "The recording server did not answer BYE"),
+        }
+    }
+}
+
+impl SiprecSession {
+    /// The server ended the recording (its BYE, already answered): the
+    /// forks' ports back, nothing sent.
+    pub async fn ended_by_server(self, media: &MediaManager) {
+        self.remove_forks(media).await;
+        info!(server = %self.server, "The recording server ended the SIPREC recording");
+    }
+
+    async fn remove_forks(&self, media: &MediaManager) {
         for fork in &self.forks {
             if let Err(e) = media.remove_fork(&self.media_session, fork.fork).await {
                 warn!(server = %self.server, error = %e, "A recording fork was not removed");
             }
         }
-        match tokio::time::timeout(Duration::from_secs(5), uac.bye(&self.dialog)).await {
-            Ok(Ok(_)) => info!(server = %self.server, "SIPREC recording ended"),
-            Ok(Err(e)) => warn!(server = %self.server, error = %e, "The recording BYE failed"),
-            Err(_) => warn!(server = %self.server, "The recording server did not answer BYE"),
+    }
+}
+
+impl SiprecError {
+    /// Whether the server looks down (it did not answer, could not be
+    /// reached, or said it is unavailable), rather than refusing this call.
+    pub fn server_down(&self) -> bool {
+        match self {
+            SiprecError::Send(_) | SiprecError::Timeout => true,
+            SiprecError::Refused(code) => *code >= 500,
+            SiprecError::Media(_) | SiprecError::Answer(_) => false,
         }
     }
 }

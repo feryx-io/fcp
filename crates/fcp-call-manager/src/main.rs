@@ -1968,6 +1968,7 @@ async fn run() -> Result<()> {
     }
 
     let handler = Arc::new(handler);
+    handler.install_recording_hooks();
     // Hoteling tells phones behind NAT down their flows (#627).
     hoteling.set_flows(Arc::clone(handler.flow_registry()));
     // Push whose keys waited for the database: made once it answers.

@@ -8,6 +8,7 @@ from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
 
+from ..models.recording_destination import RecordingDestination
 from ..types import UNSET, Unset
 from typing import cast
 
@@ -38,6 +39,7 @@ class UpdatePolicyRequest:
             recording_consent_prompt_id (None | str | Unset):
             recording_consent_on_failure (None | str | Unset):
             recording_notice_interval_secs (int | None | Unset):
+            recording_destinations (list[RecordingDestination] | None | Unset): Not empty; each at most once.
             subject_request_days (int | None | Unset):
             cdr_erasure (None | str | Unset):
             cdr_archive_required (bool | None | Unset):
@@ -56,6 +58,7 @@ class UpdatePolicyRequest:
     recording_consent_prompt_id: None | str | Unset = UNSET
     recording_consent_on_failure: None | str | Unset = UNSET
     recording_notice_interval_secs: int | None | Unset = UNSET
+    recording_destinations: list[RecordingDestination] | None | Unset = UNSET
     subject_request_days: int | None | Unset = UNSET
     cdr_erasure: None | str | Unset = UNSET
     cdr_archive_required: bool | None | Unset = UNSET
@@ -144,6 +147,19 @@ class UpdatePolicyRequest:
         else:
             recording_notice_interval_secs = self.recording_notice_interval_secs
 
+        recording_destinations: list[str] | None | Unset
+        if isinstance(self.recording_destinations, Unset):
+            recording_destinations = UNSET
+        elif isinstance(self.recording_destinations, list):
+            recording_destinations = []
+            for recording_destinations_type_0_item_data in self.recording_destinations:
+                recording_destinations_type_0_item = recording_destinations_type_0_item_data.value
+                recording_destinations.append(recording_destinations_type_0_item)
+
+
+        else:
+            recording_destinations = self.recording_destinations
+
         subject_request_days: int | None | Unset
         if isinstance(self.subject_request_days, Unset):
             subject_request_days = UNSET
@@ -193,6 +209,8 @@ class UpdatePolicyRequest:
             field_dict["recording_consent_on_failure"] = recording_consent_on_failure
         if recording_notice_interval_secs is not UNSET:
             field_dict["recording_notice_interval_secs"] = recording_notice_interval_secs
+        if recording_destinations is not UNSET:
+            field_dict["recording_destinations"] = recording_destinations
         if subject_request_days is not UNSET:
             field_dict["subject_request_days"] = subject_request_days
         if cdr_erasure is not UNSET:
@@ -337,6 +355,31 @@ class UpdatePolicyRequest:
         recording_notice_interval_secs = _parse_recording_notice_interval_secs(d.pop("recording_notice_interval_secs", UNSET))
 
 
+        def _parse_recording_destinations(data: object) -> list[RecordingDestination] | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                recording_destinations_type_0 = []
+                _recording_destinations_type_0 = data
+                for recording_destinations_type_0_item_data in (_recording_destinations_type_0):
+                    recording_destinations_type_0_item = RecordingDestination(recording_destinations_type_0_item_data)
+
+
+
+                    recording_destinations_type_0.append(recording_destinations_type_0_item)
+
+                return recording_destinations_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(list[RecordingDestination] | None | Unset, data)
+
+        recording_destinations = _parse_recording_destinations(d.pop("recording_destinations", UNSET))
+
+
         def _parse_subject_request_days(data: object) -> int | None | Unset:
             if data is None:
                 return data
@@ -381,6 +424,7 @@ class UpdatePolicyRequest:
             recording_consent_prompt_id=recording_consent_prompt_id,
             recording_consent_on_failure=recording_consent_on_failure,
             recording_notice_interval_secs=recording_notice_interval_secs,
+            recording_destinations=recording_destinations,
             subject_request_days=subject_request_days,
             cdr_erasure=cdr_erasure,
             cdr_archive_required=cdr_archive_required,

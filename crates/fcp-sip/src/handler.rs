@@ -3539,6 +3539,19 @@ impl SipMessageHandler {
                         return Ok(());
                     }
                 }
+                // A recording server ending the SIPREC session it took
+                // (`docs/SIPREC.md` §2): answered here, the recording moved
+                // on by the recorder.
+                {
+                    let sip_call_id = sip_parse::header(request.headers(), "Call-ID")
+                        .map(|c| c.trim().to_string())
+                        .unwrap_or_default();
+                    if self.call_recorder.siprec_hung_up(&sip_call_id) {
+                        let response = self.create_simple_response(request, 200, "OK");
+                        handle.send_final(response).await;
+                        return Ok(());
+                    }
+                }
                 let response = self.handle_bye(request)?;
                 handle.send_final(response).await;
             }
@@ -21454,6 +21467,28 @@ impl SipMessageHandler {
 
         self.end_call_after_media(&call, reason, false, "hangup");
         Ok(())
+    }
+
+    /// Let the recorder end a call whose SIPREC recording is required and
+    /// lost (`docs/SIPREC.md` §7, Q5): both legs get BYE with a `Reason`
+    /// saying so, and the record says why.
+    pub fn install_recording_hooks(self: &Arc<Self>) {
+        let me = Arc::downgrade(self);
+        self.call_recorder
+            .set_on_required_lost(Arc::new(move |call_id, detail| {
+                let Some(me) = me.upgrade() else { return };
+                let reason = fcp_cdr::TerminationReason::system(
+                    fcp_cdr::SystemCause::RecordingRequired,
+                    format!("the recording is required: {detail}"),
+                );
+                if let Err(e) = me.hangup_call_by_id_saying(
+                    &call_id,
+                    reason,
+                    Some("SIP;cause=500;text=\"Recording required\""),
+                ) {
+                    warn!(call_id = %call_id, error = %e, "A call whose required recording was lost could not be ended");
+                }
+            }));
     }
 
     /// Start the recording a call's INVITE decided on

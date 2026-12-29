@@ -24,20 +24,10 @@ pub struct StartRecordingRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     /// Where the recording goes: a file on the node, the platform's SIPREC
-    /// recording server (`docs/SIPREC.md`), or both. Absent: a file.
+    /// recording servers (`docs/SIPREC.md`), or both. Absent: the tenant's
+    /// `recording_destinations` (a file unless the tenant says otherwise).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub destinations: Option<Vec<RecordingDestination>>,
-}
-
-/// Where a recording goes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, utoipa::ToSchema)]
-#[serde(rename_all = "snake_case")]
-#[schema(as = media::RecordingDestination)]
-pub enum RecordingDestination {
-    /// A file on the node, with its recording row.
-    File,
-    /// The platform's SIPREC recording server of the lowest priority.
-    Siprec,
+    pub destinations: Option<Vec<fcp_core::recording::RecordingDestination>>,
 }
 
 /// A recording's SIPREC session.

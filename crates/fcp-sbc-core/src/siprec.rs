@@ -170,6 +170,7 @@ mod tests {
             uri: "sip:recorder@example.com".into(),
             enabled: true,
             priority: 1,
+            required: false,
         }]
     }
 
@@ -220,6 +221,7 @@ mod tests {
                 uri: "sips:recorder@example.com".into(),
                 enabled: true,
                 priority: 1,
+                required: false,
             }],
             rules: vec![],
             ..Default::default()
@@ -236,6 +238,7 @@ mod tests {
                 uri: "sip:recorder@example.com".into(),
                 enabled: false,
                 priority: 1,
+                required: false,
             }],
             rules: vec![],
             ..Default::default()
@@ -265,6 +268,7 @@ mod tests {
                 uri: "http://example.com".into(),
                 enabled: true,
                 priority: 1,
+                required: false,
             }],
             rules: vec![],
             ..Default::default()
@@ -282,6 +286,7 @@ mod tests {
                 uri: "sip:recorder@example.com".into(),
                 enabled: true,
                 priority: 1,
+                required: false,
             }],
             rules: vec![],
             ..Default::default()
@@ -299,6 +304,7 @@ mod tests {
                 uri: "sip:recorder@example.com".into(),
                 enabled: true,
                 priority: 1,
+                required: false,
             }],
             rules: vec![],
             ..Default::default()
@@ -525,6 +531,7 @@ mod tests {
             uri: "sip:two@example.com".into(),
             enabled: true,
             priority: 2,
+            required: false,
         };
         let cfg = SiprecConfig {
             policy: RecordingPolicy::All,

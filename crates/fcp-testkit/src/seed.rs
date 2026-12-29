@@ -327,6 +327,18 @@ impl Seed {
     /// One of the platform's SIPREC recording servers (`docs/SIPREC.md`),
     /// enabled, at `priority`.
     pub async fn recording_server(&self, name: &str, uri: &str, priority: u32) -> String {
+        self.recording_server_with(name, uri, priority, false).await
+    }
+
+    /// As [`Seed::recording_server`], saying whether a call's recording to
+    /// SIPREC is required (`docs/SIPREC.md` §7, Q5).
+    pub async fn recording_server_with(
+        &self,
+        name: &str,
+        uri: &str,
+        priority: u32,
+        required: bool,
+    ) -> String {
         use fcp_core::siprec::{RecordingServer, SiprecEntry, StoredSiprec};
         use fcp_core::storage::TrunkStore;
         let row = StoredSiprec::new(SiprecEntry::Server(RecordingServer {
@@ -334,6 +346,7 @@ impl Seed {
             uri: uri.to_string(),
             enabled: true,
             priority,
+            required,
         }));
         self.storage
             .put_siprec(&row)
