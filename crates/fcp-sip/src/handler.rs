@@ -2236,6 +2236,23 @@ impl SipMessageHandler {
     /// The key this node answers `side` with when that leg is encrypted: the
     /// caller's as the media backend last answered it, the callee's as this
     /// node offered it. `None` for a leg this node does not key.
+    /// A re-INVITE naming SDES keys for a leg whose SDP at the start named
+    /// none, with the keys taken out (T2b); `None` to take it as it is.
+    fn keys_new_to_the_leg(&self, request: &sip_core::Request) -> Option<sip_core::Request> {
+        let (call, is_a_leg) = self.lookup_call_for_in_dialog(request).ok()?;
+        let prior = if is_a_leg {
+            call.a_leg.sdp.as_deref()
+        } else {
+            call.b_leg.as_ref().and_then(|b| b.sdp.as_deref())
+        };
+        if prior.is_some_and(|p| !fcp_media::parse_sdes_crypto(p).is_empty()) {
+            return None;
+        }
+        let plain = without_sdes_keys(request)?;
+        info!(call_id = %call.id, "A re-INVITE named SDES keys in the clear; taken as plain RTP");
+        Some(plain)
+    }
+
     async fn leg_srtp(
         &self,
         call_id: &fcp_b2bua_core::CallId,
@@ -3381,6 +3398,14 @@ impl SipMessageHandler {
                     || self.dialog_manager.find_by_request(request).is_some()
                     || self.is_b_leg_reinvite(request)
                 {
+                    // Keys a leg was not keyed with at the start, named over
+                    // UDP or plain TCP, are taken out as a new call's are
+                    // (T2b): a leg keyed then (a TLS phone, a trunk) keeps
+                    // its SRTP.
+                    let unkeyed = (!in_room && transport != sip_transaction::TransportKind::Tls)
+                        .then(|| self.keys_new_to_the_leg(request))
+                        .flatten();
+                    let request = unkeyed.as_ref().unwrap_or(request);
                     // Check conference handler first — conference participants
                     // don't have B2BUA call objects
                     if let Some(ref conf) = self.conference_handler {
@@ -4253,6 +4278,23 @@ impl SipMessageHandler {
             || own_leg_tenant.is_some()
             || crate::own_leg::proves(request)
             || self.trusted_edges().contains(peer_ip);
+
+        // A phone's SDES keys are never taken over UDP or plain TCP, where
+        // anyone on the path read them: its offer is answered with plain
+        // RTP (`docs/NAT_AND_TLS.md` §3.2, T2b). A phone is what is neither
+        // a trunk (a carrier's or a site's), a trusted edge nor one of the
+        // node's own legs: those keep their SRTP, which a carrier may well
+        // do over UDP.
+        let over_tls = caller_flow.as_deref().is_some_and(crate::flow::is_tls_flow);
+        let from_a_phone = !(over_tls || is_trusted_edge || inbound_trunk.is_some());
+        let unkeyed = from_a_phone.then(|| without_sdes_keys(request)).flatten();
+        if unkeyed.is_some() {
+            info!(
+                source = %peer,
+                "A phone offered SDES keys in the clear; answering with plain RTP"
+            );
+        }
+        let request = unkeyed.as_ref().unwrap_or(request);
         let invite_auth = match (self.registrar(), is_trusted_edge, &offline) {
             (Some(registrar), false, Some(memory)) => {
                 let memory = Arc::clone(memory);
@@ -23623,6 +23665,28 @@ fn with_transcodable_g711(sdp: &str) -> String {
     } else {
         sdp.to_string()
     }
+}
+
+/// `request` with its SDP's SDES keys taken out (`fcp_media::sdp::without_sdes`):
+/// `None` when it named none, or its body is not one SDP.
+fn without_sdes_keys(request: &sip_core::Request) -> Option<sip_core::Request> {
+    let content_type = sip_parse::header(request.headers(), "Content-Type")?;
+    if !content_type
+        .trim()
+        .to_ascii_lowercase()
+        .starts_with("application/sdp")
+    {
+        return None;
+    }
+    let body = std::str::from_utf8(request.body()).ok()?;
+    let plain = fcp_media::sdp::without_sdes(body)?;
+    let mut unkeyed = request.clone();
+    let length = plain.len();
+    unkeyed.set_body(Bytes::from(plain)).ok()?;
+    let _ = unkeyed
+        .headers_mut()
+        .set_or_push("Content-Length", length.to_string());
+    Some(unkeyed)
 }
 
 #[cfg(test)]

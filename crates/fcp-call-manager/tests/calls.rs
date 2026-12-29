@@ -4,9 +4,10 @@
 //! binary on loopback with a throwaway database. Skipped without
 //! `FCP_TEST_DATABASE_URL`.
 
+use fcp_testkit::certs::ClusterCa;
 use fcp_testkit::media::allocate_rtp_range;
 use fcp_testkit::seed::SeededUser;
-use fcp_testkit::smoke::{http_get, loopback};
+use fcp_testkit::smoke::{http_get, loopback, toml_path};
 use fcp_testkit::{free_port, Phone, PhoneEvent, Seed, Service, TestDatabase};
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -22,6 +23,10 @@ struct Stack {
     db: Option<TestDatabase>,
     seed: Seed,
     sip: SocketAddr,
+    /// The same node's TLS listener, and the CA its certificate is from:
+    /// a phone offers SDES keys only over TLS (`docs/NAT_AND_TLS.md` T2b).
+    tls: SocketAddr,
+    ca: std::path::PathBuf,
     http: u16,
     _dir: tempfile::TempDir,
 }
@@ -108,9 +113,12 @@ impl Stack {
         let db = TestDatabase::create().await?;
         let seed = Seed::new(db.url(), REALM).await;
         let sip_port = free_port();
+        let sips_port = free_port();
         let http = free_port();
         let rtp_start = allocate_rtp_range(rtp_ports);
         let dir = tempfile::tempdir().expect("tempdir");
+        let ca = ClusterCa::new(dir.path());
+        let cert = ca.node("e2e-call-manager");
         let config = format!(
             r#"
 [service]
@@ -119,6 +127,9 @@ node_id = "e2e-call-manager"
 [sip]
 udp_bind = "127.0.0.1:{sip_port}"
 tcp_bind = "127.0.0.1:{sip_port}"
+sips_bind = "127.0.0.1:{sips_port}"
+tls_cert_path = "{cert_path}"
+tls_key_path = "{key_path}"
 {local_ip}
 # Every phone here is 127.0.0.1, one source to the per-source limit: forty
 # calls back to back went over it and lost a 200 (sipp.rs tests the limit).
@@ -160,6 +171,8 @@ format = "compact"
 {extra}
 "#,
             db = db.url(),
+            cert_path = toml_path(&cert.cert_path),
+            key_path = toml_path(&cert.key_path),
             rtp_end = rtp_start + rtp_ports,
             dir = dir.path().display(),
             registrar = registrar,
@@ -174,6 +187,8 @@ format = "compact"
             db: Some(db),
             seed,
             sip: SocketAddr::from(([127, 0, 0, 1], sip_port)),
+            tls: SocketAddr::from(([127, 0, 0, 1], sips_port)),
+            ca: ca.ca_path.clone(),
             http,
             _dir: dir,
         })
@@ -183,6 +198,13 @@ format = "compact"
         Phone::new(&user.username, &user.password, REALM, self.sip)
             .await
             .expect("phone binds")
+    }
+
+    /// `user`'s phone over TLS, unregistered: one that may offer SDES.
+    async fn tls_phone(&self, user: &SeededUser) -> Phone {
+        Phone::new_tls(&user.username, &user.password, REALM, self.tls, &self.ca)
+            .await
+            .expect("phone connects")
     }
 
     /// The records at `/cdrs`, once at least `n` are there.
@@ -3726,7 +3748,8 @@ async fn an_encrypted_caller_is_answered_encrypted_and_keeps_its_key() {
     let bob = stack.seed.user("bob", "bob-pw", "1002").await;
     let bob_phone = stack.phone(&bob).await;
     assert_eq!(bob_phone.register().await.unwrap(), 200);
-    let alice_phone = stack.phone(&alice).await;
+    // Over TLS: a key offered over UDP is not taken (T2b).
+    let alice_phone = stack.tls_phone(&alice).await;
     assert_eq!(alice_phone.register().await.unwrap(), 200);
 
     let key = "WVNfX19zZW1jdGwgKCkgewkyMjA7fQp9CnVubGVz";
@@ -3885,7 +3908,7 @@ async fn video_is_relayed_through_an_anchored_call() {
 async fn video_is_keyed_on_each_leg_on_its_own() {
     let stack = stack_or_skip!();
     let alice = stack.seed.user("alice", "alice-pw", "1001").await;
-    let alice_phone = stack.phone(&alice).await;
+    let alice_phone = stack.tls_phone(&alice).await;
     assert_eq!(alice_phone.register().await.unwrap(), 200);
     let (alice_call, bob_call, bob_offer) = video_call(
         &stack,

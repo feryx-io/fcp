@@ -159,11 +159,90 @@ async fn a_softphone_registered_over_tls_is_offered_srtp() {
     db.drop_db().await;
 }
 
-/// An encrypted caller who holds and resumes is answered by the node with
-/// its own key each time — not in the clear, which would tell a phone to
-/// drop its encryption while the node still expects it.
+/// An encrypted caller over TLS who holds and resumes is answered by the
+/// node with its own key each time — not in the clear, which would tell a
+/// phone to drop its encryption while the node still expects it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_encrypted_caller_on_hold_keeps_its_key() {
+    let Some(Stack {
+        service,
+        seed,
+        db,
+        udp,
+        tls,
+        ca,
+        _dir,
+    }) = stack().await
+    else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let alice = seed.user("alice", "alice-pw", "1001").await;
+    let bob = seed.user("bob", "bob-pw", "1002").await;
+    let bob_phone = Phone::new(&bob.username, &bob.password, REALM, udp)
+        .await
+        .unwrap();
+    assert_eq!(bob_phone.register().await.unwrap(), 200);
+    let alice_phone = Phone::new_tls(&alice.username, &alice.password, REALM, tls, &ca.ca_path)
+        .await
+        .unwrap();
+    assert_eq!(alice_phone.register().await.unwrap(), 200);
+
+    let call = alice_phone
+        .call_offering_srtp(&bob.extension, CRYPTO)
+        .await
+        .unwrap();
+    let Some(incoming) = bob_phone.incoming(SOON).await else {
+        let logs = service.kill().await;
+        panic!("Bob's phone did not ring\n{logs}");
+    };
+    let bob_call = incoming.answer().await.unwrap();
+    call.answered(SOON).await.expect("answered");
+    let key_of = |sdp: &str| {
+        sdp.lines()
+            .find_map(|l| l.strip_prefix("a=crypto:"))
+            .map(str::to_string)
+    };
+    let first = call.answer_sdp().expect("the answer");
+    let node_key = key_of(&first).unwrap_or_else(|| panic!("answered in the clear: {first}"));
+
+    for (direction, answered) in [("sendonly", "recvonly"), ("sendrecv", "sendrecv")] {
+        let (code, answer) = call
+            .reinvite_offering_srtp(direction, CRYPTO)
+            .await
+            .unwrap();
+        assert_eq!(code, 200, "{direction}: {answer}");
+        assert!(
+            answer.contains(" RTP/SAVP "),
+            "{direction} answered in the clear: {answer}"
+        );
+        assert_eq!(
+            key_of(&answer).as_deref(),
+            Some(node_key.as_str()),
+            "{direction}: the node's key changed: {answer}"
+        );
+        assert!(
+            answer.contains(&format!("a={answered}")),
+            "{direction}: {answer}"
+        );
+    }
+
+    call.hangup().await.unwrap();
+    assert!(bob_call.ended(SOON).await);
+    service.stop().await;
+    db.drop_db().await;
+}
+
+/// A key a test phone offers.
+const CRYPTO: &str = "1 AES_CM_128_HMAC_SHA1_80 inline:WVNfX19zZW1jdGwgKCkgewkyMjA7fQp9CnVubGVz";
+
+/// A phone offering SDES over UDP named its key to anyone on the path
+/// (`docs/NAT_AND_TLS.md` §3.2, T2b): the node does not take it, and
+/// answers with plain RTP — at the start and when the phone holds,
+/// resumes or names a key again — rather than refusing the call. The
+/// callee is offered plain RTP and the call goes on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_phone_offering_a_key_over_udp_is_answered_in_the_clear() {
     let Some(Stack {
         service,
         seed,
@@ -187,49 +266,40 @@ async fn an_encrypted_caller_on_hold_keeps_its_key() {
         .unwrap();
     assert_eq!(alice_phone.register().await.unwrap(), 200);
 
-    let crypto = "1 AES_CM_128_HMAC_SHA1_80 inline:WVNfX19zZW1jdGwgKCkgewkyMjA7fQp9CnVubGVz";
     let call = alice_phone
-        .call_offering_srtp(&bob.extension, crypto)
+        .call_offering_srtp(&bob.extension, CRYPTO)
         .await
         .unwrap();
     let Some(incoming) = bob_phone.incoming(SOON).await else {
         let logs = service.kill().await;
         panic!("Bob's phone did not ring\n{logs}");
     };
+    let bob_offer = String::from_utf8_lossy(incoming.body()).to_string();
+    assert!(bob_offer.contains(" RTP/AVP "), "Bob: {bob_offer}");
+    assert!(!bob_offer.contains("a=crypto"), "Bob: {bob_offer}");
     let bob_call = incoming.answer().await.unwrap();
-    call.answered(SOON).await.expect("answered");
-    let key_of = |sdp: &str| {
-        sdp.lines()
-            .find_map(|l| l.strip_prefix("a=crypto:"))
-            .map(str::to_string)
-    };
+    call.answered(SOON).await.expect("answered, not refused");
     let first = call.answer_sdp().expect("the answer");
-    let node_key = key_of(&first).unwrap_or_else(|| panic!("answered in the clear: {first}"));
+    assert!(first.contains(" RTP/AVP "), "keyed over UDP: {first}");
+    assert!(!first.contains("a=crypto"), "keyed over UDP: {first}");
 
-    for (direction, answered) in [("sendonly", "recvonly"), ("sendrecv", "sendrecv")] {
+    for direction in ["sendonly", "sendrecv"] {
         let (code, answer) = call
-            .reinvite_offering_srtp(direction, crypto)
+            .reinvite_offering_srtp(direction, CRYPTO)
             .await
             .unwrap();
         assert_eq!(code, 200, "{direction}: {answer}");
-        assert!(
-            answer.contains(" RTP/SAVP "),
-            "{direction} answered in the clear: {answer}"
-        );
-        assert_eq!(
-            key_of(&answer).as_deref(),
-            Some(node_key.as_str()),
-            "{direction}: the node's key changed: {answer}"
-        );
-        assert!(
-            answer.contains(&format!("a={answered}")),
-            "{direction}: {answer}"
-        );
+        assert!(answer.contains(" RTP/AVP "), "{direction}: {answer}");
+        assert!(!answer.contains("a=crypto"), "{direction}: {answer}");
     }
 
     call.hangup().await.unwrap();
     assert!(bob_call.ended(SOON).await);
-    service.stop().await;
+    let logs = service.stop().await;
+    assert!(
+        logs.contains("A phone offered SDES keys in the clear"),
+        "the node says why: {logs}"
+    );
     db.drop_db().await;
 }
 
