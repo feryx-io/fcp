@@ -33,6 +33,42 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/devices/:id/push-test", post(push_test_device))
         .route("/push", post(relayed_push))
         .route("/emergency/notify-call", post(notify_call))
+        .route("/siprec/servers/:id/test", post(test_siprec_server))
+}
+
+/// POST /siprec/servers/:id/test — send the recording server OPTIONS now
+/// (`docs/SIPREC.md` §4.5): what it answered, kept as this node's probe.
+async fn test_siprec_server(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Response {
+    use fcp_core::storage::TrunkStore;
+    let server = match state.storage.get_siprec(&id).await {
+        Ok(Some(stored)) => match stored.entry {
+            fcp_core::siprec::SiprecEntry::Server(server) => server,
+            _ => {
+                return error(CallControlError::new(
+                    404,
+                    format!("No recording server {id}"),
+                ))
+            }
+        },
+        Ok(None) => {
+            return error(CallControlError::new(
+                404,
+                format!("No recording server {id}"),
+            ))
+        }
+        Err(e) => return error(CallControlError::new(500, e.to_string())),
+    };
+    let probe = match &state.sip_handler {
+        Some(handler) => handler.call_recorder().test_server(&server).await,
+        None => None,
+    };
+    match probe {
+        Some(probe) => (StatusCode::OK, Json(probe)).into_response(),
+        None => error(CallControlError::new(503, "SIPREC is not on at this node")),
+    }
 }
 
 /// What a notification call is asked to do (`fcp_notify::call`).

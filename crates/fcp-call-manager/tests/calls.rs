@@ -3330,6 +3330,49 @@ async fn siprec_fails_over_by_priority_and_tries_a_server_that_is_down_last() {
     stack.finish().await;
 }
 
+/// The admin's test of a recording server, at the node (`docs/SIPREC.md`
+/// §4.5): OPTIONS now, what it answered, kept as the node's probe.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_recording_server_is_tested_with_options_and_its_state_kept() {
+    use fcp_core::recording::CallRecordingStore;
+    use fcp_testkit::siprec::{SrsBehaviour, StandInSrs};
+
+    let stack = stack_or_skip!();
+    let up = StandInSrs::start().await.unwrap();
+    let down = StandInSrs::start().await.unwrap();
+    down.set_behaviour(SrsBehaviour::Ignore);
+    let up_id = stack.seed.recording_server("up", &up.uri(), 10).await;
+    let down_id = stack.seed.recording_server("down", &down.uri(), 20).await;
+
+    let (code, probe) = stack
+        .post(&format!("/siprec/servers/{up_id}/test"), "")
+        .await;
+    assert_eq!(code, 200, "{probe}");
+    assert_eq!(probe["up"], true, "{probe}");
+    assert_eq!(probe["status"], 200, "{probe}");
+    assert_eq!(probe["node_id"], "e2e-call-manager", "{probe}");
+    assert!(!up.received_of("OPTIONS").is_empty());
+
+    let (code, probe) = stack
+        .post(&format!("/siprec/servers/{down_id}/test"), "")
+        .await;
+    assert_eq!(code, 200, "{probe}");
+    assert_eq!(probe["up"], false, "{probe}");
+    assert!(probe["error"].is_string(), "{probe}");
+
+    let (code, _) = stack.post("/siprec/servers/srec-none/test", "").await;
+    assert_eq!(code, 404);
+
+    let store = fcp_storage_postgres::recording::PostgresRecordingStore::new(
+        stack.seed.storage().pool().clone(),
+    );
+    let probes = store.list_siprec_probes().await.unwrap();
+    let state = |uri: &str| probes.iter().find(|p| p.server_uri == uri).map(|p| p.up);
+    assert_eq!(state(&up.uri()), Some(true), "{probes:#?}");
+    assert_eq!(state(&down.uri()), Some(false), "{probes:#?}");
+    stack.finish().await;
+}
+
 /// A recording server that ends the session (its own BYE) is answered, and
 /// the recording moves to the next server; the call goes on.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

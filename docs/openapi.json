@@ -26833,6 +26833,88 @@
         }
       }
     },
+    "/api/v1/system/siprec/servers/{id}/test": {
+      "post": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "POST /api/v1/system/siprec/servers/{id}/test — OPTIONS from a call\nmanager now: whether the server answers, with what, how fast.",
+        "operationId": "siprec_servers_test",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiprecProbeResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/siprec/servers/{id}/test": {
+      "post": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "POST /api/v1/siprec/servers/{id}/test — the tenant's own server.",
+        "operationId": "tenant_siprec_servers_test",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiprecProbeResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/siprec/rules": {
       "get": {
         "tags": [
@@ -54255,6 +54337,7 @@
                 "srtp",
                 "offered",
                 "has_password",
+                "probes",
                 "created_at",
                 "updated_at"
               ],
@@ -54300,6 +54383,13 @@
                 "has_password": {
                   "type": "boolean",
                   "description": "A password is kept (it is never returned)."
+                },
+                "probes": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SiprecProbeResponse"
+                  },
+                  "description": "What each node's OPTIONS to it last found (`docs/SIPREC.md` §4.5),\non a list."
                 },
                 "created_at": {
                   "type": "string",
@@ -63715,6 +63805,62 @@
           "outbound"
         ]
       },
+      "SiprecProbeResponse": {
+        "type": "object",
+        "description": "One node's last OPTIONS to a recording server.",
+        "required": [
+          "node_id",
+          "up",
+          "checked_at",
+          "since",
+          "stale"
+        ],
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "up": {
+            "type": "boolean",
+            "description": "It answered, with any status."
+          },
+          "status": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "latency_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it is down."
+          },
+          "checked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it last went up or down, as the node saw it."
+          },
+          "stale": {
+            "type": "boolean",
+            "description": "Not checked for three minutes: the node may be gone, or no longer\nrecord to SIPREC."
+          }
+        }
+      },
       "SiprecRuleRequest": {
         "type": "object",
         "description": "A selective recording rule, whole: a `PUT` replaces it.",
@@ -63916,6 +64062,7 @@
           "srtp",
           "offered",
           "has_password",
+          "probes",
           "created_at",
           "updated_at"
         ],
@@ -63961,6 +64108,13 @@
           "has_password": {
             "type": "boolean",
             "description": "A password is kept (it is never returned)."
+          },
+          "probes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SiprecProbeResponse"
+            },
+            "description": "What each node's OPTIONS to it last found (`docs/SIPREC.md` §4.5),\non a list."
           },
           "created_at": {
             "type": "string",

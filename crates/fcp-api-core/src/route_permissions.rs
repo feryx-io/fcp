@@ -873,6 +873,8 @@ pub const ROUTES: &[(&str, &str, Gate)] = &[
     (GET, "/siprec/servers", Needs(ComplianceManage)),
     (GET, "/siprec/sessions", Needs(ComplianceManage)),
     (GET, "/system/siprec/sessions", Needs(SystemConfig)),
+    (POST, "/siprec/servers/:id/test", Needs(ComplianceManage)),
+    (POST, "/system/siprec/servers/:id/test", Needs(SystemConfig)),
     (POST, "/siprec/servers", Needs(ComplianceManage)),
     (GET, "/siprec/servers/:id", Needs(ComplianceManage)),
     (PUT, "/siprec/servers/:id", Needs(ComplianceManage)),

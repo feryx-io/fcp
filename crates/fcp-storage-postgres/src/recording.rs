@@ -8,7 +8,9 @@ use fcp_core::recording::{
     RecordingFilter, RecordingFormat, RecordingKind, RecordingParticipant, RecordingStore,
     RecordingTrigger,
 };
-use fcp_core::siprec::{SiprecSessionFilter, SiprecSessionOutcome, SiprecSessionRecord};
+use fcp_core::siprec::{
+    SiprecServerProbe, SiprecSessionFilter, SiprecSessionOutcome, SiprecSessionRecord,
+};
 use fcp_core::{MeetingId, RecordingId, TenantId};
 use sqlx::{Pool, Postgres, Row};
 use std::str::FromStr;
@@ -654,6 +656,64 @@ impl CallRecordingStore for PostgresRecordingStore {
         .execute(self.pool())
         .await?;
         Ok(())
+    }
+
+    async fn put_siprec_probe(&self, probe: &SiprecServerProbe) -> anyhow::Result<()> {
+        sqlx::query(
+            "INSERT INTO siprec_server_probes
+                (node_id, server_uri, up, status, latency_ms, error, checked_at, since)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+             ON CONFLICT (node_id, server_uri) DO UPDATE SET
+                up = EXCLUDED.up,
+                status = EXCLUDED.status,
+                latency_ms = EXCLUDED.latency_ms,
+                error = EXCLUDED.error,
+                checked_at = EXCLUDED.checked_at,
+                since = CASE WHEN siprec_server_probes.up = EXCLUDED.up
+                             THEN siprec_server_probes.since ELSE EXCLUDED.since END",
+        )
+        .bind(&probe.node_id)
+        .bind(&probe.server_uri)
+        .bind(probe.up)
+        .bind(probe.status.map(i32::from))
+        .bind(probe.latency_ms.map(|l| l.min(i64::MAX as u64) as i64))
+        .bind(&probe.error)
+        .bind(to_datetime(probe.checked_at))
+        .bind(to_datetime(probe.since))
+        .execute(self.pool())
+        .await?;
+        // A node or a server gone a day leaves nothing behind.
+        sqlx::query("DELETE FROM siprec_server_probes WHERE checked_at < now() - interval '1 day'")
+            .execute(self.pool())
+            .await?;
+        Ok(())
+    }
+
+    async fn list_siprec_probes(&self) -> anyhow::Result<Vec<SiprecServerProbe>> {
+        let rows = sqlx::query(
+            "SELECT node_id, server_uri, up, status, latency_ms, error, checked_at, since
+             FROM siprec_server_probes ORDER BY server_uri, node_id",
+        )
+        .fetch_all(self.pool())
+        .await?;
+        rows.into_iter()
+            .map(|row| {
+                let status: Option<i32> = row.try_get("status")?;
+                let latency: Option<i64> = row.try_get("latency_ms")?;
+                let checked_at: DateTime<Utc> = row.try_get("checked_at")?;
+                let since: DateTime<Utc> = row.try_get("since")?;
+                Ok(SiprecServerProbe {
+                    node_id: row.try_get("node_id")?,
+                    server_uri: row.try_get("server_uri")?,
+                    up: row.try_get("up")?,
+                    status: status.and_then(|s| u16::try_from(s).ok()),
+                    latency_ms: latency.map(|l| l.max(0) as u64),
+                    error: row.try_get("error")?,
+                    checked_at: to_system_time(checked_at),
+                    since: to_system_time(since),
+                })
+            })
+            .collect()
     }
 
     async fn list_siprec_sessions(

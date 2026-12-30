@@ -3517,3 +3517,86 @@ async fn siprec_sessions_are_listed_by_tenant() {
     assert_eq!(one.json.as_array().unwrap().len(), 1, "{}", one.text);
     assert_eq!(one.json[0]["id"], theirs.id.as_str());
 }
+
+/// Each recording server's list entry carries every node's last probe of
+/// it, stale after three minutes; a test with no call manager to ask is
+/// 503, and a tenant tests only its own (`docs/SIPREC.md` §4.5).
+#[tokio::test]
+async fn recording_servers_show_their_probes_and_are_tested_through_a_node() {
+    use fcp_core::recording::CallRecordingStore;
+    use fcp_core::siprec::SiprecServerProbe;
+    use std::time::{Duration, SystemTime};
+    let app = require_app!();
+    let made = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/siprec/servers",
+            Some(json!({"name": "rec", "uri": "sip:rec@probe.example"})),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    let id = made.json["id"].as_str().unwrap().to_string();
+    let store =
+        fcp_storage_postgres::recording::PostgresRecordingStore::new(app.storage.pool().clone());
+    let now = SystemTime::now();
+    for (node, up, at) in [
+        ("cm-1", true, now),
+        ("cm-2", false, now - Duration::from_secs(600)),
+    ] {
+        store
+            .put_siprec_probe(&SiprecServerProbe {
+                node_id: node.into(),
+                server_uri: "sip:rec@probe.example".into(),
+                up,
+                status: up.then_some(200),
+                latency_ms: up.then_some(12),
+                error: (!up).then(|| "no answer to OPTIONS".into()),
+                checked_at: at,
+                since: at,
+            })
+            .await
+            .unwrap();
+    }
+    let list = app
+        .admin(Method::GET, "/api/v1/system/siprec/servers", None)
+        .await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.text);
+    let server = list
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == id.as_str())
+        .unwrap()
+        .clone();
+    let probes = server["probes"].as_array().unwrap();
+    assert_eq!(probes.len(), 2, "{server}");
+    assert_eq!(probes[0]["node_id"], "cm-1");
+    assert_eq!(probes[0]["up"], true);
+    assert_eq!(probes[0]["stale"], false);
+    assert_eq!(probes[1]["stale"], true, "{server}");
+
+    // The API here has no call manager to ask.
+    let test = app
+        .admin(
+            Method::POST,
+            &format!("/api/v1/system/siprec/servers/{id}/test"),
+            None,
+        )
+        .await;
+    assert_eq!(
+        test.status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "{}",
+        test.text
+    );
+    // The platform's server is not the tenant's to test.
+    let theirs = app
+        .admin(
+            Method::POST,
+            &format!("/api/v1/siprec/servers/{id}/test"),
+            None,
+        )
+        .await;
+    assert_eq!(theirs.status, StatusCode::NOT_FOUND, "{}", theirs.text);
+}

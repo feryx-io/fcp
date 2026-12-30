@@ -13,6 +13,8 @@ from ..types import UNSET, Unset
 from typing import cast
 import datetime
 
+if TYPE_CHECKING:
+  from ..models.siprec_probe_response import SiprecProbeResponse
 
 
 
@@ -37,6 +39,8 @@ class PageSiprecServerResponseDataItem:
             offered (bool): A platform server tenants' calls may be recorded to, after their own
                 servers. Always false on a tenant's server.
             has_password (bool): A password is kept (it is never returned).
+            probes (list[SiprecProbeResponse]): What each node's OPTIONS to it last found (`docs/SIPREC.md` §4.5),
+                on a list.
             created_at (datetime.datetime):
             updated_at (datetime.datetime):
             username (None | str | Unset): The digest account's username, when the server challenges.
@@ -51,6 +55,7 @@ class PageSiprecServerResponseDataItem:
     srtp: SiprecSrtp
     offered: bool
     has_password: bool
+    probes: list[SiprecProbeResponse]
     created_at: datetime.datetime
     updated_at: datetime.datetime
     username: None | str | Unset = UNSET
@@ -61,6 +66,7 @@ class PageSiprecServerResponseDataItem:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.siprec_probe_response import SiprecProbeResponse # noqa: PLC0415
         id = self.id
 
         name = self.name
@@ -78,6 +84,13 @@ class PageSiprecServerResponseDataItem:
         offered = self.offered
 
         has_password = self.has_password
+
+        probes = []
+        for probes_item_data in self.probes:
+            probes_item = probes_item_data.to_dict()
+            probes.append(probes_item)
+
+
 
         created_at = self.created_at.isoformat()
 
@@ -102,6 +115,7 @@ class PageSiprecServerResponseDataItem:
             "srtp": srtp,
             "offered": offered,
             "has_password": has_password,
+            "probes": probes,
             "created_at": created_at,
             "updated_at": updated_at,
         })
@@ -114,6 +128,7 @@ class PageSiprecServerResponseDataItem:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.siprec_probe_response import SiprecProbeResponse # noqa: PLC0415
         d = dict(src_dict)
         id = d.pop("id")
 
@@ -135,6 +150,16 @@ class PageSiprecServerResponseDataItem:
         offered = d.pop("offered")
 
         has_password = d.pop("has_password")
+
+        probes = []
+        _probes = d.pop("probes")
+        for probes_item_data in (_probes):
+            probes_item = SiprecProbeResponse.from_dict(probes_item_data)
+
+
+
+            probes.append(probes_item)
+
 
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
@@ -166,6 +191,7 @@ class PageSiprecServerResponseDataItem:
             srtp=srtp,
             offered=offered,
             has_password=has_password,
+            probes=probes,
             created_at=created_at,
             updated_at=updated_at,
             username=username,

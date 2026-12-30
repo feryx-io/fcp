@@ -57,6 +57,7 @@ const navItems: NavItem[] = [
   { label: 'Conferences', href: '/admin/conferences', icon: Video, section: 'Operations', reads: 'GET /conferences/meetings' },
   { label: 'Voicemail', href: '/admin/voicemail', icon: Voicemail, section: 'Operations', reads: 'GET /voicemail/mailboxes' },
   { label: 'Recordings', href: '/admin/recordings', icon: Disc, section: 'Operations', reads: 'GET /recordings' },
+  { label: 'Recording Servers', href: '/admin/recording-servers', icon: Disc, section: 'Operations', reads: 'GET /siprec/servers' },
   { label: 'Presence', href: '/admin/presence', icon: Radio, section: 'Operations', reads: ['GET /presence/people', 'GET /presence'] },
   { label: 'Hoteling', href: '/admin/hoteling', icon: BedDouble, section: 'Operations', reads: 'GET /hoteling/sessions' },
   { label: 'Hunt & Pickup Groups', href: '/admin/call-groups', icon: Users, section: 'Operations', reads: ['GET /hunt-groups', 'GET /pickup-groups'] },
