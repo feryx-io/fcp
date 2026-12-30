@@ -847,3 +847,170 @@ mod tests {
         assert!(check(&server, "s").is_err());
     }
 }
+
+// ─── Sessions (docs/SIPREC.md §4.5) ──────────────────────────────────────
+
+/// One SIPREC session of a call's recording, or one server's refusal.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct SiprecSessionResponse {
+    pub id: String,
+    pub tenant_id: String,
+    pub call_id: String,
+    /// The file recorded beside it, when there is one.
+    pub recording_id: Option<String>,
+    pub node_id: Option<String>,
+    pub server_name: String,
+    pub server_uri: String,
+    /// The recording dialog's Call-ID.
+    pub sip_call_id: Option<String>,
+    /// The RFC 7865 session id the metadata gave the server.
+    pub session_id: Option<String>,
+    /// `recording`, `ended` (by the node), `server_ended` (its BYE) or
+    /// `failed` (the server did not take the call).
+    pub outcome: String,
+    pub reason: Option<String>,
+    #[serde(with = "crate::time::epoch_secs")]
+    #[schema(value_type = String, format = DateTime)]
+    pub started_at: u64,
+    #[serde(default, with = "crate::time::epoch_secs_opt")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub ended_at: Option<u64>,
+    /// Packets forked to the server, both streams, counted at the end.
+    pub packets: u64,
+}
+
+impl From<fcp_core::siprec::SiprecSessionRecord> for SiprecSessionResponse {
+    fn from(r: fcp_core::siprec::SiprecSessionRecord) -> Self {
+        Self {
+            id: r.id,
+            tenant_id: r.tenant_id.to_string(),
+            call_id: r.call_id,
+            recording_id: r.recording_id.map(|id| id.to_string()),
+            node_id: r.node_id,
+            server_name: r.server_name,
+            server_uri: r.server_uri,
+            sip_call_id: r.sip_call_id,
+            session_id: r.session_id,
+            outcome: r.outcome.as_str().to_string(),
+            reason: r.reason,
+            started_at: secs(r.started_at),
+            ended_at: r.ended_at.map(secs),
+            packets: r.packets,
+        }
+    }
+}
+
+/// `?call_id=&server_uri=&outcome=` and, for a platform administrator,
+/// `tenant_id=`.
+#[derive(Debug, Default, Deserialize, utoipa::ToSchema, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+#[schema(as = siprec::SessionQuery)]
+pub struct SessionQuery {
+    pub call_id: Option<String>,
+    pub server_uri: Option<String>,
+    /// `recording`, `ended`, `server_ended` or `failed`.
+    pub outcome: Option<String>,
+    /// Platform route only: one tenant's sessions.
+    pub tenant_id: Option<String>,
+    pub limit: Option<usize>,
+    pub cursor: Option<String>,
+}
+
+async fn sessions_page(
+    state: &ApiState,
+    tenant: Option<TenantId>,
+    query: SessionQuery,
+) -> Result<crate::page::Page<SiprecSessionResponse>, ApiError> {
+    let store = storage(state)?
+        .call_recording_store()
+        .ok_or_else(|| ApiError::ServiceUnavailable("Recordings are not kept here".into()))?;
+    let outcome = query
+        .outcome
+        .as_deref()
+        .map(|o| {
+            fcp_core::siprec::SiprecSessionOutcome::parse(o)
+                .ok_or_else(|| ApiError::BadRequest(format!("Invalid outcome {o}")))
+        })
+        .transpose()?;
+    let page = crate::page::PageQuery {
+        limit: query.limit,
+        cursor: query.cursor,
+    };
+    let limit = page.limit()?;
+    let offset = page.offset()?;
+    let mut rows = store
+        .list_siprec_sessions(&fcp_core::siprec::SiprecSessionFilter {
+            tenant_id: tenant,
+            call_id: query.call_id.filter(|c| !c.is_empty()),
+            server_uri: query.server_uri.filter(|s| !s.is_empty()),
+            outcome,
+            // One more than the page, to know whether there is another.
+            limit: limit + 1,
+            offset,
+        })
+        .await
+        .map_err(internal)?;
+    let more = rows.len() > limit;
+    rows.truncate(limit);
+    Ok(crate::page::offset_page(
+        rows.into_iter().map(SiprecSessionResponse::from).collect(),
+        offset,
+        more,
+        None,
+    ))
+}
+
+/// GET /api/v1/siprec/sessions — the tenant's calls' SIPREC sessions, and
+/// each server that refused one, newest first.
+#[utoipa::path(
+    get,
+    path = "/api/v1/siprec/sessions",
+    tag = "trunks",
+    operation_id = "tenant_siprec_sessions_list",
+    params(SessionQuery),
+    responses(
+        (status = 200, description = "OK", body = crate::page::Page<SiprecSessionResponse>),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn list_tenant_sessions(
+    State(state): State<ApiState>,
+    tenant: crate::auth::TenantContext,
+    axum::extract::Query(query): axum::extract::Query<SessionQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    if query.tenant_id.is_some() {
+        return Err(ApiError::BadRequest(
+            "tenant_id is the platform route's: this lists the tenant's own".into(),
+        ));
+    }
+    Ok(Json(sessions_page(&state, Some(tenant.0), query).await?))
+}
+
+/// GET /api/v1/system/siprec/sessions — every tenant's, or one's.
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/siprec/sessions",
+    tag = "trunks",
+    operation_id = "siprec_sessions_list",
+    params(SessionQuery),
+    responses(
+        (status = 200, description = "OK", body = crate::page::Page<SiprecSessionResponse>),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn list_sessions(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    axum::extract::Query(query): axum::extract::Query<SessionQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_platform(&identity)?;
+    let tenant = query
+        .tenant_id
+        .as_deref()
+        .map(|t| {
+            t.parse::<TenantId>()
+                .map_err(|_| ApiError::BadRequest(format!("Invalid tenant_id {t}")))
+        })
+        .transpose()?;
+    Ok(Json(sessions_page(&state, tenant, query).await?))
+}

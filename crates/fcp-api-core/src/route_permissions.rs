@@ -871,6 +871,8 @@ pub const ROUTES: &[(&str, &str, Gate)] = &[
     // A tenant's own recording servers (docs/SIPREC.md §2.3), beside its
     // recording destinations.
     (GET, "/siprec/servers", Needs(ComplianceManage)),
+    (GET, "/siprec/sessions", Needs(ComplianceManage)),
+    (GET, "/system/siprec/sessions", Needs(SystemConfig)),
     (POST, "/siprec/servers", Needs(ComplianceManage)),
     (GET, "/siprec/servers/:id", Needs(ComplianceManage)),
     (PUT, "/siprec/servers/:id", Needs(ComplianceManage)),

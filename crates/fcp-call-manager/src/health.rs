@@ -1287,6 +1287,10 @@ async fn metrics_handler(State(state): State<Arc<AppState>>) -> impl IntoRespons
     body.push_str(
         &fcp_core::compliance::RecordingCounters::global().prometheus(&format!("node=\"{node}\"")),
     );
+    // SIPREC sessions, refusals and forked packets (docs/SIPREC.md §4.5).
+    body.push_str(
+        &fcp_sip::siprec::SiprecCounters::global().prometheus(&format!("node=\"{node}\"")),
+    );
     // Whether this node's view of the cluster looks whole
     // (docs/MULTI_REGION_FOLLOWUPS.md §2.3).
     #[cfg(feature = "storage-redis")]

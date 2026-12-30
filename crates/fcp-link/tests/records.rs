@@ -98,6 +98,7 @@ async fn what_a_site_writes_reaches_the_cloud_and_its_files_are_reached_through_
         path: call_file.to_string_lossy().to_string(),
         format: "wav".to_string(),
         consent: RecordingConsent::default(),
+        destinations: vec!["file".to_string()],
         started_at: SystemTime::now(),
         ended_at: Some(SystemTime::now()),
     };

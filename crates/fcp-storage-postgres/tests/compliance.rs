@@ -2827,3 +2827,164 @@ async fn a_tenant_that_sets_no_trace_window_gets_the_platforms() {
 
     db.finish().await;
 }
+
+/// A call's SIPREC sessions are rows (`docs/SIPREC.md` §4.5): written,
+/// closed once, listed by tenant, call, server and outcome, newest first,
+/// and gone with the tenant's recordings at retention. A file's row says
+/// where it went.
+#[tokio::test]
+async fn siprec_sessions_are_kept_listed_and_retained_with_recordings() {
+    use fcp_core::siprec::{
+        RecordingServer, SiprecSessionFilter, SiprecSessionOutcome, SiprecSessionRecord,
+    };
+    use fcp_core::storage::TenantStore;
+    let db = require_db!();
+    let (a, b) = (
+        fcp_core::Tenant::new("alpha".into()),
+        fcp_core::Tenant::new("bravo".into()),
+    );
+    db.pg.put_tenant(a.clone()).await.unwrap();
+    db.pg.put_tenant(b.clone()).await.unwrap();
+    let store = db.storage.call_recording_store().unwrap();
+    let server = |name: &str| RecordingServer {
+        name: name.into(),
+        uri: format!("sip:{name}@srs.example"),
+        enabled: true,
+        priority: 1,
+        required: false,
+        srtp: Default::default(),
+        offered: false,
+        auth: None,
+    };
+
+    let call = CallId::new().to_string();
+    let mut file =
+        CallRecording::starting(a.id, call.clone(), CallRecordingSource::Api, "/r/x.wav");
+    file.destinations = vec!["file".into(), "siprec".into()];
+    store.create_call_recording(&file).await.unwrap();
+    let back = store.get_call_recording(&file.id).await.unwrap().unwrap();
+    assert_eq!(back.destinations, ["file", "siprec"]);
+
+    let mut refused = SiprecSessionRecord::new(a.id, call.clone(), &server("first"));
+    refused.started_at = days_ago(10);
+    refused.outcome = SiprecSessionOutcome::Failed;
+    refused.reason = Some("the recording server refused: 503".into());
+    refused.ended_at = Some(refused.started_at);
+    let mut taken = SiprecSessionRecord::new(a.id, call.clone(), &server("second"));
+    taken.started_at = days_ago(10) + Duration::from_secs(1);
+    taken.recording_id = Some(file.id);
+    taken.sip_call_id = Some("abc@node".into());
+    taken.session_id = Some("c2Vzc2lvbg".into());
+    let theirs = SiprecSessionRecord::new(b.id, CallId::new().to_string(), &server("second"));
+    for row in [&refused, &taken, &theirs] {
+        store.create_siprec_session(row).await.unwrap();
+    }
+
+    let ended = SystemTime::now();
+    store
+        .finish_siprec_session(
+            &taken.id,
+            ended,
+            SiprecSessionOutcome::ServerEnded,
+            Some("BYE"),
+            120,
+        )
+        .await
+        .unwrap();
+    // Once: a second close leaves the first.
+    store
+        .finish_siprec_session(&taken.id, ended, SiprecSessionOutcome::Ended, None, 999)
+        .await
+        .unwrap();
+
+    let list = |filter: SiprecSessionFilter| {
+        let store = store.clone();
+        async move { store.list_siprec_sessions(&filter).await.unwrap() }
+    };
+    let alpha = list(SiprecSessionFilter {
+        tenant_id: Some(a.id),
+        limit: 10,
+        ..Default::default()
+    })
+    .await;
+    assert_eq!(
+        alpha.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        [taken.id.as_str(), refused.id.as_str()],
+        "newest first, the tenant's own"
+    );
+    assert_eq!(alpha[0].outcome, SiprecSessionOutcome::ServerEnded);
+    assert_eq!(alpha[0].packets, 120);
+    assert_eq!(alpha[0].reason.as_deref(), Some("BYE"));
+    assert_eq!(alpha[0].recording_id, Some(file.id));
+    assert_eq!(alpha[0].sip_call_id.as_deref(), Some("abc@node"));
+    // Times are kept to the second.
+    assert_eq!(
+        (
+            alpha[1].outcome,
+            alpha[1].reason.as_deref(),
+            alpha[1].recording_id
+        ),
+        (
+            SiprecSessionOutcome::Failed,
+            refused.reason.as_deref(),
+            None
+        )
+    );
+    assert!(alpha[1].ended_at.is_some());
+    assert_eq!(
+        list(SiprecSessionFilter {
+            limit: 10,
+            ..Default::default()
+        })
+        .await
+        .len(),
+        3,
+        "every tenant's"
+    );
+    let failed = list(SiprecSessionFilter {
+        outcome: Some(SiprecSessionOutcome::Failed),
+        limit: 10,
+        ..Default::default()
+    })
+    .await;
+    assert_eq!(failed.len(), 1);
+    let on_second = list(SiprecSessionFilter {
+        server_uri: Some("sip:second@srs.example".into()),
+        call_id: Some(call.clone()),
+        limit: 10,
+        ..Default::default()
+    })
+    .await;
+    assert_eq!(on_second.len(), 1);
+    let paged = list(SiprecSessionFilter {
+        limit: 1,
+        offset: 1,
+        ..Default::default()
+    })
+    .await;
+    assert_eq!(paged.len(), 1);
+
+    // Retention: alpha's sessions before the window go with its recordings.
+    store
+        .delete_call_recordings_before(&a.id, days_ago(5))
+        .await
+        .unwrap();
+    assert!(list(SiprecSessionFilter {
+        tenant_id: Some(a.id),
+        limit: 10,
+        ..Default::default()
+    })
+    .await
+    .is_empty());
+    assert_eq!(
+        list(SiprecSessionFilter {
+            tenant_id: Some(b.id),
+            limit: 10,
+            ..Default::default()
+        })
+        .await
+        .len(),
+        1
+    );
+    db.finish().await;
+}

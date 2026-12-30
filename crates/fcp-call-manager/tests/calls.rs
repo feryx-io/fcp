@@ -3135,6 +3135,21 @@ async fn siprec_without_a_server_that_takes_the_call_is_refused_or_left_to_the_f
         200
     );
     alice_call.hangup().await.unwrap();
+
+    // Both refusals are rows; the second names the file it went beside,
+    // whose row says it went to a file alone.
+    let rows = siprec_rows(&stack, |rows| rows.len() == 2).await;
+    assert!(rows
+        .iter()
+        .all(|r| r.outcome == fcp_core::siprec::SiprecSessionOutcome::Failed));
+    assert_eq!(rows[0].recording_id, None);
+    let file = rows[1].recording_id.expect("the file's row");
+    use fcp_core::recording::CallRecordingStore;
+    let store = fcp_storage_postgres::recording::PostgresRecordingStore::new(
+        stack.seed.storage().pool().clone(),
+    );
+    let row = store.get_call_recording(&file).await.unwrap().unwrap();
+    assert_eq!(row.destinations, ["file"]);
     stack.finish().await;
 }
 
@@ -3181,6 +3196,38 @@ async fn answered_between(
 }
 
 const TO_SIPREC: &str = r#"{"destinations": ["siprec"]}"#;
+
+/// The tenant's SIPREC session rows, oldest first, once `done` says they
+/// are as expected (`docs/SIPREC.md` §4.5).
+async fn siprec_rows(
+    stack: &Stack,
+    done: impl Fn(&[fcp_core::siprec::SiprecSessionRecord]) -> bool,
+) -> Vec<fcp_core::siprec::SiprecSessionRecord> {
+    use fcp_core::recording::CallRecordingStore;
+    let store = fcp_storage_postgres::recording::PostgresRecordingStore::new(
+        stack.seed.storage().pool().clone(),
+    );
+    let deadline = tokio::time::Instant::now() + SOON;
+    loop {
+        let mut rows = store
+            .list_siprec_sessions(&fcp_core::siprec::SiprecSessionFilter {
+                tenant_id: Some(stack.seed.tenant_id),
+                limit: 100,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        rows.reverse();
+        if done(&rows) {
+            return rows;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the SIPREC rows did not settle: {rows:#?}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
 
 /// Recording servers are tried by priority (`docs/SIPREC.md` §2): one that
 /// refuses as unavailable is passed over for the next, and is tried last
@@ -3243,6 +3290,43 @@ async fn siprec_fails_over_by_priority_and_tries_a_server_that_is_down_last() {
     );
     call.alice.hangup().await.unwrap();
     assert!(second.ended(1, SOON).await);
+
+    // Each server tried is a row: the refusal, the session stopped, and
+    // the one the hangup ended (docs/SIPREC.md §4.5).
+    use fcp_core::siprec::SiprecSessionOutcome::{Ended, Failed};
+    let rows = siprec_rows(&stack, |rows| {
+        rows.len() == 3 && rows.iter().all(|r| r.ended_at.is_some())
+    })
+    .await;
+    assert_eq!(
+        rows.iter()
+            .map(|r| (r.server_name.as_str(), r.outcome))
+            .collect::<Vec<_>>(),
+        [("first", Failed), ("second", Ended), ("second", Ended)],
+        "{rows:#?}"
+    );
+    assert!(
+        rows[0].reason.as_deref().is_some_and(|r| r.contains("503")),
+        "{rows:#?}"
+    );
+    assert!(
+        rows[1].packets > 0,
+        "the forked packets were not counted: {rows:#?}"
+    );
+    assert!(rows[1].sip_call_id.is_some() && rows[1].session_id.is_some());
+    assert!(
+        rows.iter().all(|r| r.recording_id.is_none()),
+        "SIPREC alone has no file"
+    );
+    let (_, metrics) = http_get(&loopback(stack.http, "/metrics")).await.unwrap();
+    for line in [
+        "fcp_siprec_sessions_up{node=\"e2e-call-manager\"} 0",
+        "fcp_siprec_sessions_started_total{node=\"e2e-call-manager\"} 2",
+        "fcp_siprec_sessions_ended_total{node=\"e2e-call-manager\",by=\"node\"} 2",
+        "fcp_siprec_refusals_total{node=\"e2e-call-manager\"} 1",
+    ] {
+        assert!(metrics.contains(line), "{line} not in {metrics}");
+    }
     stack.finish().await;
 }
 
@@ -3289,6 +3373,19 @@ async fn a_server_that_hangs_up_hands_the_recording_to_the_next() {
     assert!(second.ended(0, SOON).await);
     // The first was not sent BYE for a session it had ended.
     assert!(first.received_of("BYE").is_empty());
+    use fcp_core::siprec::SiprecSessionOutcome::{Ended, ServerEnded};
+    let rows = siprec_rows(&stack, |rows| {
+        rows.len() == 2 && rows.iter().all(|r| r.ended_at.is_some())
+    })
+    .await;
+    assert_eq!(
+        rows.iter()
+            .map(|r| (r.server_name.as_str(), r.outcome))
+            .collect::<Vec<_>>(),
+        [("first", ServerEnded), ("second", Ended)],
+        "{rows:#?}"
+    );
+    assert!(rows[1].packets > 0, "{rows:#?}");
     stack.finish().await;
 }
 

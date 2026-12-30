@@ -197,6 +197,18 @@ fn typed(event_type: &str, p: &Json) -> Option<Typed> {
         ))
         .obj("fcpCallId", text(s(p, "call_id")))
         .obj("fcpReason", text(s(p, "reason"))),
+        "recording.siprec_failed" => Typed::new(format!(
+            "No recording server took call {}{}: {}",
+            s(p, "call_id"),
+            if p.get("required").and_then(|v| v.as_bool()) == Some(true) {
+                " (required: the call was ended)"
+            } else {
+                ""
+            },
+            s(p, "reason")
+        ))
+        .obj("fcpCallId", text(s(p, "call_id")))
+        .obj("fcpReason", text(s(p, "reason"))),
         // Its node_id is the flow's node, not a cluster node.
         "flow.failed" => Typed::new(format!(
             "Flow {} failed on call {}: {}",

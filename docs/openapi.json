@@ -26665,6 +26665,174 @@
         }
       }
     },
+    "/api/v1/siprec/sessions": {
+      "get": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "GET /api/v1/siprec/sessions — the tenant's calls' SIPREC sessions, and\neach server that refused one, newest first.",
+        "operationId": "tenant_siprec_sessions_list",
+        "parameters": [
+          {
+            "name": "call_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "server_uri",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "description": "`recording`, `ended`, `server_ended` or `failed`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tenant_id",
+            "in": "query",
+            "description": "Platform route only: one tenant's sessions.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SiprecSessionResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/siprec/sessions": {
+      "get": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "GET /api/v1/system/siprec/sessions — every tenant's, or one's.",
+        "operationId": "siprec_sessions_list",
+        "parameters": [
+          {
+            "name": "call_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "server_uri",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "description": "`recording`, `ended`, `server_ended` or `failed`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tenant_id",
+            "in": "query",
+            "description": "Platform route only: one tenant's sessions.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SiprecSessionResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/siprec/rules": {
       "get": {
         "tags": [
@@ -54162,6 +54330,119 @@
           }
         }
       },
+      "Page_SiprecSessionResponse": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One SIPREC session of a call's recording, or one server's refusal.",
+              "required": [
+                "id",
+                "tenant_id",
+                "call_id",
+                "server_name",
+                "server_uri",
+                "outcome",
+                "started_at",
+                "packets"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "tenant_id": {
+                  "type": "string"
+                },
+                "call_id": {
+                  "type": "string"
+                },
+                "recording_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The file recorded beside it, when there is one."
+                },
+                "node_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "server_name": {
+                  "type": "string"
+                },
+                "server_uri": {
+                  "type": "string"
+                },
+                "sip_call_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The recording dialog's Call-ID."
+                },
+                "session_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The RFC 7865 session id the metadata gave the server."
+                },
+                "outcome": {
+                  "type": "string",
+                  "description": "`recording`, `ended` (by the node), `server_ended` (its BYE) or\n`failed` (the server did not take the call)."
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "started_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "ended_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "packets": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Packets forked to the server, both streams, counted at the end.",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
       "Page_SiteDatabaseView": {
         "type": "object",
         "description": "A page of a list.",
@@ -63691,6 +63972,91 @@
           }
         }
       },
+      "SiprecSessionResponse": {
+        "type": "object",
+        "description": "One SIPREC session of a call's recording, or one server's refusal.",
+        "required": [
+          "id",
+          "tenant_id",
+          "call_id",
+          "server_name",
+          "server_uri",
+          "outcome",
+          "started_at",
+          "packets"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "tenant_id": {
+            "type": "string"
+          },
+          "call_id": {
+            "type": "string"
+          },
+          "recording_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The file recorded beside it, when there is one."
+          },
+          "node_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "server_name": {
+            "type": "string"
+          },
+          "server_uri": {
+            "type": "string"
+          },
+          "sip_call_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The recording dialog's Call-ID."
+          },
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The RFC 7865 session id the metadata gave the server."
+          },
+          "outcome": {
+            "type": "string",
+            "description": "`recording`, `ended` (by the node), `server_ended` (its BYE) or\n`failed` (the server did not take the call)."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ended_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "packets": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Packets forked to the server, both streams, counted at the end.",
+            "minimum": 0
+          }
+        }
+      },
       "SiprecSrtp": {
         "type": "string",
         "description": "SRTP to a recording server (`docs/SIPREC.md` §2.2, Q6).",
@@ -71528,6 +71894,9 @@
               "recording.started",
               "recording.completed",
               "recording.failed",
+              "recording.siprec_started",
+              "recording.siprec_failed",
+              "recording.siprec_ended",
               "flow.started",
               "flow.node_executed",
               "flow.waiting_for_input",

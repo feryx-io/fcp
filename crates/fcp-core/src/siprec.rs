@@ -6,6 +6,7 @@
 //!
 //! The types were `fcp_sbc_core::siprec`'s, which re-exports them.
 
+use crate::TenantId;
 use serde::{Deserialize, Serialize};
 use std::time::SystemTime;
 
@@ -235,6 +236,109 @@ impl SiprecEntry {
             SiprecEntry::Rule(_) => 0,
         }
     }
+}
+
+/// How one SIPREC session with one server went (`docs/SIPREC.md` §4.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SiprecSessionOutcome {
+    /// Up: the server is being sent the call.
+    #[default]
+    Recording,
+    /// Ended by the node: the call ended, or its recording was stopped.
+    Ended,
+    /// Ended by the server's BYE.
+    ServerEnded,
+    /// The server did not take the call.
+    Failed,
+}
+
+impl SiprecSessionOutcome {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Recording => "recording",
+            Self::Ended => "ended",
+            Self::ServerEnded => "server_ended",
+            Self::Failed => "failed",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "recording" => Some(Self::Recording),
+            "ended" => Some(Self::Ended),
+            "server_ended" => Some(Self::ServerEnded),
+            "failed" => Some(Self::Failed),
+            _ => None,
+        }
+    }
+}
+
+/// One SIPREC session of a call's recording, or one server's refusal of
+/// it: a row per server tried (`siprec_sessions`). Its id is `srs-<uuid>`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SiprecSessionRecord {
+    pub id: String,
+    pub tenant_id: TenantId,
+    /// The call, as its record names it (`call-…`).
+    pub call_id: String,
+    /// The file recorded beside it, when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording_id: Option<crate::RecordingId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
+    pub server_name: String,
+    pub server_uri: String,
+    /// The recording dialog's Call-ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sip_call_id: Option<String>,
+    /// The RFC 7865 session id the metadata gave the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    pub outcome: SiprecSessionOutcome,
+    /// Why it failed or ended, when not by the call's end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub started_at: SystemTime,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<SystemTime>,
+    /// Packets forked to the server, both streams, counted at the end.
+    #[serde(default)]
+    pub packets: u64,
+}
+
+impl SiprecSessionRecord {
+    /// A session (or an attempt) beginning now with `server`.
+    pub fn new(tenant_id: TenantId, call_id: impl Into<String>, server: &RecordingServer) -> Self {
+        Self {
+            id: format!("srs-{}", uuid::Uuid::new_v4()),
+            tenant_id,
+            call_id: call_id.into(),
+            recording_id: None,
+            node_id: None,
+            server_name: server.name.clone(),
+            server_uri: server.uri.clone(),
+            sip_call_id: None,
+            session_id: None,
+            outcome: SiprecSessionOutcome::Recording,
+            reason: None,
+            started_at: SystemTime::now(),
+            ended_at: None,
+            packets: 0,
+        }
+    }
+}
+
+/// Which SIPREC sessions to list, newest first.
+#[derive(Debug, Clone, Default)]
+pub struct SiprecSessionFilter {
+    /// One tenant's; every tenant's when `None` (a platform administrator).
+    pub tenant_id: Option<TenantId>,
+    pub call_id: Option<String>,
+    pub server_uri: Option<String>,
+    pub outcome: Option<SiprecSessionOutcome>,
+    pub limit: usize,
+    pub offset: usize,
 }
 
 /// A row of the `siprec` table: a server or a rule, and its id and times.
