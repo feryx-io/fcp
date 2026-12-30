@@ -1,6 +1,6 @@
 # Post-quantum cryptography
 
-Status: proposed 2026-12-30. Nothing here is built yet. The questions in §6 are not yet agreed.
+Status: agreed 2026-12-30, every question on its recommendation (§6). Nothing here is built yet. The proxy fix (Q9) goes first, then Q0.
 
 This document reviews every place FCP and Anvil use public-key cryptography and asks what a quantum computer able to run Shor's algorithm would break. It then plans how to make FCP safe against one, within the standards that exist today: FIPS 203 (ML-KEM), FIPS 204 (ML-DSA) and FIPS 205 (SLH-DSA), all published in August 2024.
 
@@ -123,6 +123,9 @@ Q1 and Q2 remove the "decrypt later" exposure of every phone app call and every 
 
 ## 6. Questions
 
+All nine were agreed on 2026-12-30, each on its recommendation.
+
+
 1. **Internal connections required to be hybrid (§3.2)?** Recommended: yes. Both ends are ours after Q1, and a classical internal handshake then means a misbuilt node.
 2. **A default for `tls.key_exchange` on public listeners?** Recommended: `hybrid_preferred`. Requiring it would refuse every desk phone, carrier and older browser today.
 3. **`media.srtp_requires_pq` off by default (§3.4)?** Recommended: yes, and on for D8, to find what breaks.
@@ -130,6 +133,7 @@ Q1 and Q2 remove the "decrypt later" exposure of every phone app call and every 
    - Recommended: age's format, so `age` and `rage` can open a recovery copy outside FCP.
    - If the crate lacks it, use FCP's own stanza until it has it, and accept that recovery then needs `fcp-admin --recover`.
 5. **Re-wrap existing recovery copies at upgrade, or on the next KEK rotation?** Recommended: at upgrade, once, logged. Old backups still hold the classical copy, which is unavoidable and stated in the release notes.
+   - A hybrid recipient is a new key pair; it cannot be made from the operator's X25519 one. So "at upgrade" means on the first start after the operator sets a hybrid `FCP_RECOVERY_RECIPIENT`. Until then `--check-kek` and the beacon's `kek` check warn that the recovery copy is classical, and the upgrade notes tell the operator how to make the new key.
 6. **Anvil on aws-lc-rs everywhere, or ring where aws-lc-rs won't build?** Recommended: aws-lc-rs everywhere. If one platform can't build it, Q2 stops and asks rather than shipping a mixed client.
 7. **Which ML-KEM level?** Recommended: ML-KEM-768 (X25519MLKEM768), the only hybrid group with wide support. ML-KEM-1024 (CNSA 2.0's choice) is reconsidered when rustls and OpenSSL offer `SecP384r1MLKEM1024` by default.
 8. **AES-256 SRTP preferred where both sides offer it?** Recommended: yes for FCP's own legs (trunks, rooms, Anvil). For phones, keep their order. AES-128 is not broken by Grover in practice, but AES-256 costs little.
