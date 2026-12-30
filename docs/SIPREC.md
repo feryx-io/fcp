@@ -1,7 +1,9 @@
 # SIPREC: calls recorded to a recording server
 
 Designed 2026-12-29. The questions (§7) were agreed the same day on
-every recommendation; there is no real SRS to test against (Q9). S0 is
+every recommendation; there is no real SRS to test against (Q9). S0–S4
+are built (§9): forge-media v2026.12.29, then FCP v0.25.903–911, proved
+against the stand-in SRS. S5, a site's sessions shipped to the cloud, is
 under way.
 
 SIPREC (RFC 7866, with RFC 7865 metadata) is how a session border
@@ -214,6 +216,10 @@ bump).
   records it as one stream per participant or as the mix. Later, if asked
   for.
 - **Recording calls FCP does not anchor.**
+- **A test recording.** The admin's test of a server (§9, S4c) sends it
+  OPTIONS from a call manager: it says whether the server answers, not
+  whether it records. A test recording would need media with no call
+  behind it to fork.
 
 ## 7. Questions
 
@@ -258,3 +264,18 @@ Each with a recommendation; all agreed on it 2026-12-29.
   driving it; its old `SiprecRecorder` removed.
 - **S4 (FCP):** tenant servers, the recording rows' destinations, events,
   metrics, the admin UI.
+- **S5 (FCP):** a site's SIPREC sessions shipped up its link, so the
+  cloud's sessions list has them (found missing by S4b).
+
+## 9. What was built
+
+| Phase | Where | What |
+|---|---|---|
+| S0 | forge-media #257, v2026.12.29 (forge-engine 0.9.0, forge-siprec 0.3.0) | forge-engine's fork (`MediaSession::add_fork`/`connect_fork`, fed after SRTP and before transcoding, its own SSRC, sequence and timestamps per run), RFC 7865 metadata with partial updates (`rfc7865.rs`) |
+| S1 | FCP #677, v0.25.903–904; siphon-rs v2026.12.29.2 | `fcp_media` forks per leg with SDES keys, `fcp_sip::siprec::SiprecSession` (the INVITE with `Require: siprec`, `+sip.src`, two `sendonly` labelled streams and the metadata; BYE both ways), `fcp_testkit::siprec::StandInSrs`, the API's `destinations` |
+| S2a | FCP #678, v0.25.905 | destinations per tenant (`compliance_policies.recording_destinations`, migration 207) and per source, failover by priority, `required`, the server's BYE handed to the next server, OPTIONS once a minute with servers known down tried last |
+| S2b | FCP #679, v0.25.906 | hold and resume as re-INVITEs (`inactive`, the forks paused), transfers as partial metadata, SRTP over TLS, `srtp = required` |
+| S3 | FCP #680, v0.25.907 | the SBC's `SiprecRecorder` (policy and rules) handing its picked calls to the shared `CallRecorder` with the SBC's server list; the old port-0 INVITE removed |
+| S4a | FCP #681, v0.25.908–909 | a tenant's own servers (`/api/v1/siprec/servers`, migration 208), a platform server `offered` to tenants, a digest account per server (password sealed, never returned); a tenant's servers first, then the offered ones |
+| S4b | FCP, v0.25.910 | `siprec_sessions` (migration 209: a row per server tried, outcome, reason, packets) and `call_recordings.destinations`; `recording.siprec_started`/`_failed`/`_ended` (SNMP `fcpSiprecFailed`); `fcp_siprec_*` metrics on the call manager and SBC; `/siprec/sessions` and `/system/siprec/sessions` |
+| S4c | FCP, v0.25.911 | each node's probes kept (migration 210) and shown per server, a test by OPTIONS through a call manager, the SIPREC page's state, Test, `offered`, account and recent sessions, and a tenant's own page at `/admin/recording-servers` |
