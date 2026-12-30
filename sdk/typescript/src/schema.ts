@@ -17125,6 +17125,8 @@ export interface components {
                  * @description Packets forked to the server, both streams, counted at the end.
                  */
                 packets: number;
+                /** @description The site the call was recorded at, for a session its link shipped. */
+                site_id?: string | null;
             }[];
             /** @description The cursor for the next page; null on the last. */
             next_cursor?: string | null;
@@ -20700,6 +20702,8 @@ export interface components {
              * @description Packets forked to the server, both streams, counted at the end.
              */
             packets: number;
+            /** @description The site the call was recorded at, for a session its link shipped. */
+            site_id?: string | null;
         };
         /**
          * @description SRTP to a recording server (`docs/SIPREC.md` §2.2, Q6).

@@ -293,7 +293,10 @@ function SiprecServers({ tenant }: { tenant: boolean }) {
               {sessions.map((r: SiprecSession) => (
                 <TableRow key={r.id} data-testid={`srs-session-${r.id}`}>
                   <TableCell className="whitespace-nowrap text-sm">{when(r.started_at)}</TableCell>
-                  <TableCell className="font-mono text-xs">{r.call_id}</TableCell>
+                  <TableCell className="font-mono text-xs">
+                    {r.call_id}
+                    {r.site_id && <p className="mt-1 font-sans text-muted-foreground">at site {r.site_id}</p>}
+                  </TableCell>
                   <TableCell className="text-sm">{r.server_name}</TableCell>
                   <TableCell className="text-sm">
                     <Badge variant={outcomeVariant(r.outcome)}>{outcomeLabel[r.outcome] ?? r.outcome}</Badge>

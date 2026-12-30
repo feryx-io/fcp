@@ -950,6 +950,8 @@ pub struct SiprecSessionResponse {
     pub ended_at: Option<u64>,
     /// Packets forked to the server, both streams, counted at the end.
     pub packets: u64,
+    /// The site the call was recorded at, for a session its link shipped.
+    pub site_id: Option<String>,
 }
 
 impl From<fcp_core::siprec::SiprecSessionRecord> for SiprecSessionResponse {
@@ -969,6 +971,7 @@ impl From<fcp_core::siprec::SiprecSessionRecord> for SiprecSessionResponse {
             started_at: secs(r.started_at),
             ended_at: r.ended_at.map(secs),
             packets: r.packets,
+            site_id: r.site_id.map(|s| s.to_string()),
         }
     }
 }
