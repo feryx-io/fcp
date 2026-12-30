@@ -1421,7 +1421,7 @@ One platform setting each, stored under its first name and read by each service 
 | `conference.content_idle_secs` | integer | `30` | service | live | Seconds a presenter may send nothing before the shared screen's floor is given up (design §15.6). Judged on packets, not frames: a slide that has not changed is still being shared. Default: 30. |
 | `conference.dial_out_timeout_secs` | integer | `30` | service | live | Seconds a dial-out from a room may ring before it is given up. Default: 30. |
 | `conference.dtmf_enabled` | boolean | `true` | service | live | Let participants control the room by keypad (`*6` mute, `*7` louder and the rest). On by default. |
-| `conference.enable_srtp` | boolean | `false` | service | live | Answer SDES-SRTP (`a=crypto`) for callers that offer it. Off by default. |
+| `conference.enable_srtp` | boolean | `true` | service | live | Answer SDES-SRTP (`a=crypto`) for callers that offer it; a caller offering none is answered in plain RTP. On by default: an app over TLS requires SRTP and ends a call answered in the clear. A caller whose audio is keyed has its video and shared screen keyed too. |
 | `conference.exit_sound` | string or none |  | service | live | The WAV file played when someone leaves, when a meeting names none of its own. Unset, a built-in tone. |
 | `conference.frame_size` | integer | `160` | service | live, for new rooms | Samples in a mixer frame: 20 ms at `sample_rate` (160 at 8 kHz). Another value is warned of. |
 
