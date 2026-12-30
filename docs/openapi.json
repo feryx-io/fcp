@@ -54511,6 +54511,13 @@
                   "format": "int64",
                   "description": "Packets forked to the server, both streams, counted at the end.",
                   "minimum": 0
+                },
+                "site_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The site the call was recorded at, for a session its link shipped."
                 }
               }
             }
@@ -64208,6 +64215,13 @@
             "format": "int64",
             "description": "Packets forked to the server, both streams, counted at the end.",
             "minimum": 0
+          },
+          "site_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The site the call was recorded at, for a session its link shipped."
           }
         }
       },

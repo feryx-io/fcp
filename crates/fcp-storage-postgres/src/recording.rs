@@ -409,7 +409,7 @@ const CALL_COLUMNS: &str = "id, tenant_id, call_id, source, node_id, path, forma
 
 const SIPREC_SESSION_COLUMNS: &str = "id, tenant_id, call_id, recording_id, node_id, server_name, \
                                       server_uri, sip_call_id, session_id, outcome, reason, \
-                                      started_at, ended_at, packets";
+                                      started_at, ended_at, packets, site_id";
 
 fn row_to_siprec_session(row: sqlx::postgres::PgRow) -> anyhow::Result<SiprecSessionRecord> {
     let tenant_id: String = row.try_get("tenant_id")?;
@@ -418,6 +418,7 @@ fn row_to_siprec_session(row: sqlx::postgres::PgRow) -> anyhow::Result<SiprecSes
     let started_at: DateTime<Utc> = row.try_get("started_at")?;
     let ended_at: Option<DateTime<Utc>> = row.try_get("ended_at")?;
     let packets: i64 = row.try_get("packets")?;
+    let site_id: Option<String> = row.try_get("site_id")?;
     Ok(SiprecSessionRecord {
         id: row.try_get("id")?,
         tenant_id: TenantId::from_str(&tenant_id)?,
@@ -435,7 +436,41 @@ fn row_to_siprec_session(row: sqlx::postgres::PgRow) -> anyhow::Result<SiprecSes
         started_at: to_system_time(started_at),
         ended_at: ended_at.map(to_system_time),
         packets: packets.max(0) as u64,
+        site_id: site_id.as_deref().and_then(|s| s.parse().ok()),
     })
+}
+
+/// Write a SIPREC session; `on_conflict` says what an existing row takes.
+async fn write_siprec_session(
+    pool: &sqlx::PgPool,
+    session: &SiprecSessionRecord,
+    on_conflict: &str,
+) -> anyhow::Result<()> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO siprec_sessions
+            (id, tenant_id, call_id, recording_id, node_id, server_name, server_uri,
+             sip_call_id, session_id, outcome, reason, started_at, ended_at, packets, site_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+         ON CONFLICT (id) {on_conflict}"
+    )))
+    .bind(&session.id)
+    .bind(session.tenant_id.to_string())
+    .bind(&session.call_id)
+    .bind(session.recording_id.map(|r| r.to_string()))
+    .bind(&session.node_id)
+    .bind(&session.server_name)
+    .bind(&session.server_uri)
+    .bind(&session.sip_call_id)
+    .bind(&session.session_id)
+    .bind(session.outcome.as_str())
+    .bind(&session.reason)
+    .bind(to_datetime(session.started_at))
+    .bind(session.ended_at.map(to_datetime))
+    .bind(session.packets.min(i64::MAX as u64) as i64)
+    .bind(session.site_id.map(|s| s.to_string()))
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 #[async_trait]
@@ -610,30 +645,41 @@ impl CallRecordingStore for PostgresRecordingStore {
     }
 
     async fn create_siprec_session(&self, session: &SiprecSessionRecord) -> anyhow::Result<()> {
-        sqlx::query(
-            "INSERT INTO siprec_sessions
-                (id, tenant_id, call_id, recording_id, node_id, server_name, server_uri,
-                 sip_call_id, session_id, outcome, reason, started_at, ended_at, packets)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-             ON CONFLICT (id) DO NOTHING",
+        write_siprec_session(self.pool(), session, "DO NOTHING").await
+    }
+
+    async fn put_siprec_session(&self, session: &SiprecSessionRecord) -> anyhow::Result<()> {
+        write_siprec_session(
+            self.pool(),
+            session,
+            "DO UPDATE SET recording_id = EXCLUDED.recording_id, node_id = EXCLUDED.node_id,
+                sip_call_id = EXCLUDED.sip_call_id, session_id = EXCLUDED.session_id,
+                outcome = EXCLUDED.outcome, reason = EXCLUDED.reason,
+                ended_at = EXCLUDED.ended_at, packets = EXCLUDED.packets,
+                site_id = EXCLUDED.site_id",
         )
-        .bind(&session.id)
-        .bind(session.tenant_id.to_string())
-        .bind(&session.call_id)
-        .bind(session.recording_id.map(|r| r.to_string()))
-        .bind(&session.node_id)
-        .bind(&session.server_name)
-        .bind(&session.server_uri)
-        .bind(&session.sip_call_id)
-        .bind(&session.session_id)
-        .bind(session.outcome.as_str())
-        .bind(&session.reason)
-        .bind(to_datetime(session.started_at))
-        .bind(session.ended_at.map(to_datetime))
-        .bind(session.packets.min(i64::MAX as u64) as i64)
-        .execute(self.pool())
+        .await
+    }
+
+    async fn siprec_sessions_after(
+        &self,
+        after: i64,
+        limit: usize,
+    ) -> anyhow::Result<Vec<(i64, SiprecSessionRecord)>> {
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {SIPREC_SESSION_COLUMNS}, ship_seq FROM siprec_sessions
+             WHERE ship_seq > $1 ORDER BY ship_seq LIMIT $2"
+        )))
+        .bind(after)
+        .bind(limit.clamp(1, 10_000) as i64)
+        .fetch_all(self.pool())
         .await?;
-        Ok(())
+        rows.into_iter()
+            .map(|row| {
+                let seq: i64 = row.try_get("ship_seq")?;
+                Ok((seq, row_to_siprec_session(row)?))
+            })
+            .collect()
     }
 
     async fn finish_siprec_session(

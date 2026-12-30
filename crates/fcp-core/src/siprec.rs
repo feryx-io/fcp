@@ -305,6 +305,10 @@ pub struct SiprecSessionRecord {
     /// Packets forked to the server, both streams, counted at the end.
     #[serde(default)]
     pub packets: u64,
+    /// The site the call was recorded at, on a row its link shipped up
+    /// (`docs/SIPREC.md` §8, S5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site_id: Option<crate::SiteId>,
 }
 
 impl SiprecSessionRecord {
@@ -325,6 +329,7 @@ impl SiprecSessionRecord {
             started_at: SystemTime::now(),
             ended_at: None,
             packets: 0,
+            site_id: None,
         }
     }
 }

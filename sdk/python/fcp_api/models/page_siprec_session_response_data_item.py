@@ -41,6 +41,7 @@ class PageSiprecSessionResponseDataItem:
             session_id (None | str | Unset): The RFC 7865 session id the metadata gave the server.
             reason (None | str | Unset):
             ended_at (datetime.datetime | None | Unset):
+            site_id (None | str | Unset): The site the call was recorded at, for a session its link shipped.
      """
 
     id: str
@@ -57,6 +58,7 @@ class PageSiprecSessionResponseDataItem:
     session_id: None | str | Unset = UNSET
     reason: None | str | Unset = UNSET
     ended_at: datetime.datetime | None | Unset = UNSET
+    site_id: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -118,6 +120,12 @@ class PageSiprecSessionResponseDataItem:
         else:
             ended_at = self.ended_at
 
+        site_id: None | str | Unset
+        if isinstance(self.site_id, Unset):
+            site_id = UNSET
+        else:
+            site_id = self.site_id
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -143,6 +151,8 @@ class PageSiprecSessionResponseDataItem:
             field_dict["reason"] = reason
         if ended_at is not UNSET:
             field_dict["ended_at"] = ended_at
+        if site_id is not UNSET:
+            field_dict["site_id"] = site_id
 
         return field_dict
 
@@ -240,6 +250,16 @@ class PageSiprecSessionResponseDataItem:
         ended_at = _parse_ended_at(d.pop("ended_at", UNSET))
 
 
+        def _parse_site_id(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        site_id = _parse_site_id(d.pop("site_id", UNSET))
+
+
         page_siprec_session_response_data_item = cls(
             id=id,
             tenant_id=tenant_id,
@@ -255,6 +275,7 @@ class PageSiprecSessionResponseDataItem:
             session_id=session_id,
             reason=reason,
             ended_at=ended_at,
+            site_id=site_id,
         )
 
 

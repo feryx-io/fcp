@@ -667,6 +667,27 @@ pub trait CallRecordingStore: Send + Sync {
         Ok(())
     }
 
+    /// SIPREC sessions written or changed after `after` in shipping
+    /// order (`ship_seq`), oldest first, at most `limit` (`docs/SIPREC.md`
+    /// §8, S5).
+    async fn siprec_sessions_after(
+        &self,
+        after: i64,
+        limit: usize,
+    ) -> anyhow::Result<Vec<(i64, crate::siprec::SiprecSessionRecord)>> {
+        let _ = (after, limit);
+        Ok(Vec::new())
+    }
+
+    /// Keep a session a site's link shipped, as the site has it now: a
+    /// session shipped again as it ended replaces the copy.
+    async fn put_siprec_session(
+        &self,
+        session: &crate::siprec::SiprecSessionRecord,
+    ) -> anyhow::Result<()> {
+        self.create_siprec_session(session).await
+    }
+
     /// Close a SIPREC session still open: how it ended, why, and what it
     /// was sent.
     async fn finish_siprec_session(

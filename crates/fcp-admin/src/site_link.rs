@@ -745,6 +745,22 @@ async fn records(
                     false
                 }
             }
+            // A SIPREC session at the site, as it started or ended
+            // (`docs/SIPREC.md` §8, S5).
+            "siprec_sessions" => {
+                let mut row: fcp_core::siprec::SiprecSessionRecord =
+                    serde_json::from_value(put.object)
+                        .map_err(|e| bad_row(&put.table, &put.id, e))?;
+                if row.tenant_id != site.tenant_id {
+                    false
+                } else if let Some(store) = storage.call_recording_store() {
+                    row.site_id = Some(site.id);
+                    store.put_siprec_session(&row).await?;
+                    true
+                } else {
+                    false
+                }
+            }
             "conference_recordings" => {
                 let mut row: fcp_core::recording::Recording = serde_json::from_value(put.object)
                     .map_err(|e| bad_row(&put.table, &put.id, e))?;
