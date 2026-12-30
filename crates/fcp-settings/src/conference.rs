@@ -878,9 +878,12 @@ pub struct ConferenceSection {
     #[serde(default)]
     pub allowed_codecs: Option<Vec<String>>,
 
-    /// Answer SDES-SRTP (`a=crypto`) for callers that offer it. Off by default.
+    /// Answer SDES-SRTP (`a=crypto`) for callers that offer it; a caller
+    /// offering none is answered in plain RTP. On by default: an app over
+    /// TLS requires SRTP and ends a call answered in the clear. A caller
+    /// whose audio is keyed has its video and shared screen keyed too.
     #[setting(service, live)]
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub enable_srtp: bool,
 
     /// Where this node's video rooms run (design §15.7): `host`, or a
@@ -1378,7 +1381,7 @@ impl Default for ConferenceSection {
             cache_ttl_secs: default_cache_ttl_secs(),
             recording_retention_days: None,
             allowed_codecs: None,
-            enable_srtp: false,
+            enable_srtp: true,
             video_device: default_video_device(),
             video_codec_threads: None,
             video_native_codecs_only: true,

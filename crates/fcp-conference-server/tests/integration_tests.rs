@@ -34,7 +34,7 @@ fn test_minimal_config_defaults() {
     assert_eq!(config.conference.cache_ttl_secs, 5);
     assert!(config.conference.recording_retention_days.is_none());
     assert!(config.conference.allowed_codecs.is_none());
-    assert!(!config.conference.enable_srtp);
+    assert!(config.conference.enable_srtp);
     assert_eq!(
         config.conference.announcements_dir,
         "/var/fcp/conference/announcements"
@@ -386,20 +386,20 @@ rate_limit_rps = 100
 // =========================================================================
 
 #[test]
-fn test_srtp_disabled_by_default() {
+fn test_srtp_enabled_by_default() {
     let config = parse_config("");
-    assert!(!config.conference.enable_srtp);
+    assert!(config.conference.enable_srtp);
 }
 
 #[test]
-fn test_srtp_enabled() {
+fn test_srtp_disabled() {
     let config = parse_config(
         r#"
 [conference]
-enable_srtp = true
+enable_srtp = false
 "#,
     );
-    assert!(config.conference.enable_srtp);
+    assert!(!config.conference.enable_srtp);
 }
 
 // =========================================================================

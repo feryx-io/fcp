@@ -162,6 +162,30 @@ format = "compact"
     /// As [`Stack::start_call_manager`], with `extra` added to its
     /// configuration.
     async fn start_call_manager_with(&self, extra: &str) -> SocketAddr {
+        self.start_call_manager_sip(extra, "").await
+    }
+
+    /// A call manager with a TLS listener too: its address, and the CA its
+    /// certificate is from.
+    async fn start_call_manager_tls(&self) -> (SocketAddr, std::path::PathBuf) {
+        let sips_port = free_port();
+        let ca = fcp_testkit::certs::ClusterCa::new(self._dir.path());
+        let cert = ca.node("e2e-call-manager");
+        let toml_path = |p: &std::path::Path| p.display().to_string().replace('\\', "/");
+        let sip = format!(
+            "sips_bind = \"127.0.0.1:{sips_port}\"\ntls_cert_path = \"{}\"\ntls_key_path = \"{}\"\n",
+            toml_path(&cert.cert_path),
+            toml_path(&cert.key_path),
+        );
+        self.start_call_manager_sip("", &sip).await;
+        (
+            SocketAddr::from(([127, 0, 0, 1], sips_port)),
+            ca.ca_path.clone(),
+        )
+    }
+
+    /// As [`Stack::start_call_manager_with`], with `sip` added to `[sip]`.
+    async fn start_call_manager_sip(&self, extra: &str, sip: &str) -> SocketAddr {
         let sip_port = free_port();
         let http = free_port();
         let rtp_start = allocate_rtp_range(120);
@@ -174,7 +198,7 @@ node_id = "e2e-call-manager"
 udp_bind = "127.0.0.1:{sip_port}"
 tcp_bind = "127.0.0.1:{sip_port}"
 local_ip = "127.0.0.1"
-
+{sip}
 [registrar]
 auth_enabled = true
 realm = "{REALM}"
@@ -467,6 +491,65 @@ async fn two_phones_in_a_room_hear_each_other_and_leave() {
         "two legs, two calls"
     );
 
+    stack.finish().await;
+}
+
+/// A phone over TLS offering SDES-SRTP reaches a room through the call
+/// manager and is answered with a key of the room's own, and a plain
+/// caller in plain RTP, with nothing set: an app over TLS requires SRTP
+/// and ends a call answered in the clear (Anvil v0.2.118).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_caller_offering_srtp_is_answered_with_a_key_and_a_plain_one_plainly() {
+    let Some(stack) = Stack::start_trusting(r#"trusted_edges = ["127.0.0.1"]"#).await else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL is not set");
+        return;
+    };
+    stack.seed.meeting(ROOM, None, None).await;
+    let (sips, ca) = stack.start_call_manager_tls().await;
+    let alice_user = stack.seed.user("alice", "alice-pw", "1001").await;
+    let alice = Phone::new_tls(&alice_user.username, &alice_user.password, REALM, sips, &ca)
+        .await
+        .expect("Alice connects over TLS");
+    assert_eq!(alice.register().await.unwrap(), 200);
+
+    let key = "WVNfX19zZW1jdGwgKCkgewkyMjA7fQp9CnVubGVz";
+    let alice_call = alice
+        .call_offering_srtp(ROOM, &format!("1 AES_CM_128_HMAC_SHA1_80 inline:{key}"))
+        .await
+        .expect("INVITE sent");
+    if let Err(e) = alice_call.answered(Duration::from_secs(10)).await {
+        stack
+            .fail(&format!("Alice was not admitted: {e}"), &alice)
+            .await;
+    }
+    let answer = alice_call.answer_sdp().expect("Alice's answer");
+    if !answer.contains(" RTP/SAVP ") {
+        stack
+            .fail(&format!("Alice is answered in the clear: {answer}"), &alice)
+            .await;
+    }
+    let crypto = answer
+        .lines()
+        .find_map(|l| l.strip_prefix("a=crypto:"))
+        .unwrap_or_else(|| panic!("Alice's answer has no key: {answer}"));
+    assert!(!crypto.contains(key), "the room's key is its own: {crypto}");
+
+    let bob = stack.phone("bob").await;
+    let bob_call = join(&stack, &bob).await;
+    let answer = bob_call.answer_sdp().expect("Bob's answer");
+    assert!(
+        answer.contains(" RTP/AVP "),
+        "Bob is answered plainly: {answer}"
+    );
+    assert!(
+        !answer.contains("a=crypto"),
+        "Bob was handed a key: {answer}"
+    );
+    stack.wait_participants(2).await;
+
+    assert_eq!(alice_call.hangup().await.unwrap(), 200);
+    assert_eq!(bob_call.hangup().await.unwrap(), 200);
+    stack.wait_participants(0).await;
     stack.finish().await;
 }
 

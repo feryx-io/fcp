@@ -4882,10 +4882,13 @@ impl ConferenceCallHandler {
                     warn!(room = %room_number, error = %e, "re-INVITE: video SRTP negotiation failed; video rejected");
                     return None;
                 }
-                None => {
-                    info!(room = %room_number, "re-INVITE: video offered without crypto while SRTP is on; rejected");
+                // A caller whose audio is keyed sends no video in the
+                // clear; a plain caller's video is plain like its audio.
+                None if offers_keyed_audio(sdp_offer) => {
+                    info!(room = %room_number, "re-INVITE: video offered without crypto beside keyed audio; rejected");
                     return None;
                 }
+                None => (None, None),
             }
         } else {
             (None, None)
@@ -6951,11 +6954,13 @@ impl fcp_sip::conference::ConferenceHandler for ConferenceCallHandler {
                     self.release_video_port(&mut video_pair);
                     (None, None)
                 }
-                None => {
-                    info!(room = %room_number, "Video offered without crypto while SRTP is on; video rejected");
+                None if offers_keyed_audio(sdp_offer) => {
+                    info!(room = %room_number, "Video offered without crypto beside keyed audio; video rejected");
                     self.release_video_port(&mut video_pair);
                     (None, None)
                 }
+                // A plain caller: its video is plain like its audio.
+                None => (None, None),
             }
         } else {
             (None, None)
@@ -6976,11 +6981,12 @@ impl fcp_sip::conference::ConferenceHandler for ConferenceCallHandler {
                     self.release_video_port(&mut content_pair);
                     (None, None)
                 }
-                None => {
-                    info!(room = %room_number, "Shared screen offered without crypto while SRTP is on; rejected");
+                None if offers_keyed_audio(sdp_offer) => {
+                    info!(room = %room_number, "Shared screen offered without crypto beside keyed audio; rejected");
                     self.release_video_port(&mut content_pair);
                     (None, None)
                 }
+                None => (None, None),
             }
         } else {
             (None, None)
@@ -10787,6 +10793,13 @@ pub(crate) fn answer_session_timer(
     if !timer.we_refresh {
         let _ = response.headers_mut().push("Require", "timer");
     }
+}
+
+/// Whether an offer keys its audio (SDES `a=crypto`): such a caller's video
+/// and shared screen must be keyed too, while a plain caller's are plain
+/// like its audio (`docs/VIDEO_CONFERENCING.md` §13).
+fn offers_keyed_audio(sdp_offer: &str) -> bool {
+    !parse_sdes_crypto(sdp_offer).is_empty()
 }
 
 #[cfg(test)]

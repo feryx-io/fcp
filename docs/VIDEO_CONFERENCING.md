@@ -651,8 +651,10 @@ selector uses it (§9).
 
 ## 13. Security and robustness
 
-- SRTP for video as for audio (SDES on SIP, DTLS-SRTP on WebRTC); a room
-  with `enable_srtp` refuses plaintext video.
+- SRTP for video as for audio (SDES on SIP, DTLS-SRTP on WebRTC); with
+  `enable_srtp` (on by default since v0.25.915) a caller whose audio is
+  keyed has its plaintext video refused, and a plain caller's video is
+  plain like its audio.
 - Decoders are the largest new attack surface: they run behind size and
   rate limits (max coded frame size, max resolution, max fps), inputs are
   fuzzed in `forge-media/fuzz`, and a decoder failure disables that
