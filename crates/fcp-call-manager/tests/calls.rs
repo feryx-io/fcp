@@ -3027,8 +3027,15 @@ async fn a_tenant_s_own_recording_server_comes_first_and_is_answered_its_challen
         };
         let bob_call = incoming.answer().await.unwrap();
         alice_call.answered(SOON).await.unwrap();
+        // The round before's call may still be listed as it ends.
         let calls = stack.get("/calls").await;
-        let call_id = calls["calls"][0]["call_id"].as_str().unwrap().to_string();
+        let call_id = calls["calls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["state"] == "Established")
+            .map(|c| c["call_id"].as_str().unwrap().to_string())
+            .expect("an established call");
         let (code, started) = stack
             .post(
                 &format!("/calls/{call_id}/recording/start"),
