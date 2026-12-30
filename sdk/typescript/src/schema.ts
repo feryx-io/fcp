@@ -8147,6 +8147,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/siprec/servers/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /api/v1/system/siprec/servers/{id}/test — OPTIONS from a call
+         *     manager now: whether the server answers, with what, how fast.
+         */
+        post: operations["siprec_servers_test"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/siprec/servers/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /api/v1/siprec/servers/{id}/test — the tenant's own server. */
+        post: operations["tenant_siprec_servers_test"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/siprec/rules": {
         parameters: {
             query?: never;
@@ -17040,6 +17077,11 @@ export interface components {
                 username?: string | null;
                 /** @description A password is kept (it is never returned). */
                 has_password: boolean;
+                /**
+                 * @description What each node's OPTIONS to it last found (`docs/SIPREC.md` §4.5),
+                 *     on a list.
+                 */
+                probes: components["schemas"]["SiprecProbeResponse"][];
                 /** Format: date-time */
                 created_at: string;
                 /** Format: date-time */
@@ -20504,6 +20546,30 @@ export interface components {
          * @enum {string}
          */
         SiprecDirection: "inbound" | "outbound";
+        /** @description One node's last OPTIONS to a recording server. */
+        SiprecProbeResponse: {
+            node_id: string;
+            /** @description It answered, with any status. */
+            up: boolean;
+            /** Format: int32 */
+            status?: number | null;
+            /** Format: int64 */
+            latency_ms?: number | null;
+            /** @description Why it is down. */
+            error?: string | null;
+            /** Format: date-time */
+            checked_at: string;
+            /**
+             * Format: date-time
+             * @description When it last went up or down, as the node saw it.
+             */
+            since: string;
+            /**
+             * @description Not checked for three minutes: the node may be gone, or no longer
+             *     record to SIPREC.
+             */
+            stale: boolean;
+        };
         /** @description A selective recording rule, whole: a `PUT` replaces it. */
         SiprecRuleRequest: {
             name: string;
@@ -20595,6 +20661,11 @@ export interface components {
             username?: string | null;
             /** @description A password is kept (it is never returned). */
             has_password: boolean;
+            /**
+             * @description What each node's OPTIONS to it last found (`docs/SIPREC.md` §4.5),
+             *     on a list.
+             */
+            probes: components["schemas"]["SiprecProbeResponse"][];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -43052,6 +43123,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_SiprecSessionResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    siprec_servers_test: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiprecProbeResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    tenant_siprec_servers_test: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiprecProbeResponse"];
                 };
             };
             /** @description An error */

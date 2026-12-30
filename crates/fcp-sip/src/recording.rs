@@ -282,6 +282,7 @@ impl CallRecorder {
                 storage: self.storage.clone(),
             },
         );
+        let node_id = self.probe_node_id();
         if self
             .siprec
             .set(SiprecClient {
@@ -294,9 +295,39 @@ impl CallRecorder {
             if let (Ok(runtime), (uac, down, servers)) =
                 (tokio::runtime::Handle::try_current(), probe)
             {
-                runtime.spawn(probe_servers(uac, down, servers));
+                runtime.spawn(probe_servers(uac, down, servers, node_id));
             }
         }
+    }
+
+    /// The name this node's probes are kept under.
+    fn probe_node_id(&self) -> String {
+        self.call_manager
+            .node_id()
+            .map(str::to_string)
+            .unwrap_or_else(|| "node".to_string())
+    }
+
+    /// Send `server` OPTIONS now (`docs/SIPREC.md` §4.5, the admin's test):
+    /// what it answered, kept as this node's probe of it. `None` when
+    /// SIPREC is off here.
+    pub async fn test_server(
+        &self,
+        server: &RecordingServer,
+    ) -> Option<fcp_core::siprec::SiprecServerProbe> {
+        let client = self.siprec.get()?;
+        let node_id = self.probe_node_id();
+        let probe = probe_one(&client.uac, &server.uri, &node_id).await;
+        if probe.up {
+            client.down.remove(&server.uri);
+        } else {
+            client
+                .down
+                .entry(server.uri.clone())
+                .or_insert_with(std::time::Instant::now);
+        }
+        keep_probe(self.storage.as_ref(), &probe).await;
+        Some(probe)
     }
 
     /// What ends a call whose required recording is lost. The first call
@@ -1414,10 +1445,54 @@ impl Servers {
 
 /// Send each recording server OPTIONS once a minute: one that answers
 /// (anything at all) is up, one that does not is tried last until it does.
+/// Send `uri` OPTIONS: whether it answered, with what, how fast.
+async fn probe_one(
+    uac: &crate::uac::SipUserAgentClient,
+    uri: &str,
+    node_id: &str,
+) -> fcp_core::siprec::SiprecServerProbe {
+    let started = std::time::Instant::now();
+    let (up, status, error) = match sip_core::SipUri::parse(uri) {
+        Err(_) => (false, None, Some("the URI is not a SIP URI".to_string())),
+        Ok(parsed) => {
+            let target = sip_uac::integrated::RequestTarget::Uri(parsed);
+            match tokio::time::timeout(PROBE_TIMEOUT, uac.inner().ping_options(target)).await {
+                Ok(Ok(response)) => (true, Some(response.start_line().code()), None),
+                Ok(Err(e)) => (false, None, Some(e.to_string())),
+                Err(_) => (false, None, Some("no answer to OPTIONS".to_string())),
+            }
+        }
+    };
+    let now = SystemTime::now();
+    fcp_core::siprec::SiprecServerProbe {
+        node_id: node_id.to_string(),
+        server_uri: uri.to_string(),
+        up,
+        status,
+        latency_ms: up.then(|| started.elapsed().as_millis() as u64),
+        error,
+        checked_at: now,
+        since: now,
+    }
+}
+
+/// Keep a probe for the admin; a probe not kept is only logged.
+async fn keep_probe(
+    storage: Option<&Arc<fcp_core::DynStorage>>,
+    probe: &fcp_core::siprec::SiprecServerProbe,
+) {
+    if let Some(store) = storage.and_then(|s| s.call_recording_store()) {
+        if let Err(e) = store.put_siprec_probe(probe).await {
+            debug!(server = %probe.server_uri, error = %e, "A recording server's probe was not kept");
+        }
+    }
+}
+
 async fn probe_servers(
     uac: Arc<crate::uac::SipUserAgentClient>,
     down: Arc<DashMap<String, std::time::Instant>>,
     source: Servers,
+    node_id: String,
 ) {
     let mut every = tokio::time::interval(PROBE_EVERY);
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -1431,14 +1506,9 @@ async fn probe_servers(
             }
         };
         for server in servers {
-            let Ok(uri) = sip_core::SipUri::parse(&server.uri) else {
-                continue;
-            };
-            let target = sip_uac::integrated::RequestTarget::Uri(uri);
-            let answered = matches!(
-                tokio::time::timeout(PROBE_TIMEOUT, uac.inner().ping_options(target)).await,
-                Ok(Ok(_))
-            );
+            let probe = probe_one(&uac, &server.uri, &node_id).await;
+            keep_probe(source.storage.as_ref(), &probe).await;
+            let answered = probe.up;
             let was_down = down.contains_key(&server.uri);
             match (answered, was_down) {
                 (true, true) => {

@@ -209,6 +209,7 @@ export function App() {
               <Route path="push-apps" element={<Suspense fallback={<PageLoader />}><PushAppsPage /></Suspense>} />
               <Route path="header-rules" element={<Suspense fallback={<PageLoader />}><HeaderRulesPage /></Suspense>} />
               <Route path="siprec" element={<Suspense fallback={<PageLoader />}><SiprecPage /></Suspense>} />
+              <Route path="recording-servers" element={<Suspense fallback={<PageLoader />}><SiprecPage tenant /></Suspense>} />
               <Route path="platform-webhooks" element={<Suspense fallback={<PageLoader />}><PlatformWebhooksPage /></Suspense>} />
               <Route path="platform-lcr" element={<Suspense fallback={<PageLoader />}><PlatformLcrPage /></Suspense>} />
               <Route path="system-settings" element={<Navigate to="/admin/configuration" replace />} />

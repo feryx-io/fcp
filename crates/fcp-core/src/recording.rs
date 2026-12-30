@@ -681,6 +681,21 @@ pub trait CallRecordingStore: Send + Sync {
         Ok(())
     }
 
+    /// Keep a node's probe of a recording server, over its last; `since`
+    /// is kept while `up` stays as it was.
+    async fn put_siprec_probe(
+        &self,
+        probe: &crate::siprec::SiprecServerProbe,
+    ) -> anyhow::Result<()> {
+        let _ = probe;
+        Ok(())
+    }
+
+    /// Every node's last probe of every recording server.
+    async fn list_siprec_probes(&self) -> anyhow::Result<Vec<crate::siprec::SiprecServerProbe>> {
+        Ok(Vec::new())
+    }
+
     /// SIPREC sessions, newest first.
     async fn list_siprec_sessions(
         &self,

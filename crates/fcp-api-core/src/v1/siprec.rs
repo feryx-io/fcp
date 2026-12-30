@@ -203,6 +203,9 @@ pub struct SiprecServerResponse {
     pub username: Option<String>,
     /// A password is kept (it is never returned).
     pub has_password: bool,
+    /// What each node's OPTIONS to it last found (`docs/SIPREC.md` §4.5),
+    /// on a list.
+    pub probes: Vec<SiprecProbeResponse>,
     #[serde(with = "crate::time::epoch_secs")]
     #[schema(value_type = String, format = DateTime)]
     pub created_at: u64,
@@ -230,9 +233,77 @@ impl SiprecServerResponse {
                 .as_ref()
                 .is_some_and(|a| a.password.as_deref().is_some_and(|p| !p.is_empty())),
             username: s.auth.map(|a| a.username),
+            probes: Vec::new(),
             created_at: secs(stored.created_at),
             updated_at: secs(stored.updated_at),
         })
+    }
+}
+
+/// One node's last OPTIONS to a recording server.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct SiprecProbeResponse {
+    pub node_id: String,
+    /// It answered, with any status.
+    pub up: bool,
+    pub status: Option<u16>,
+    pub latency_ms: Option<u64>,
+    /// Why it is down.
+    pub error: Option<String>,
+    #[serde(with = "crate::time::epoch_secs")]
+    #[schema(value_type = String, format = DateTime)]
+    pub checked_at: u64,
+    /// When it last went up or down, as the node saw it.
+    #[serde(with = "crate::time::epoch_secs")]
+    #[schema(value_type = String, format = DateTime)]
+    pub since: u64,
+    /// Not checked for three minutes: the node may be gone, or no longer
+    /// record to SIPREC.
+    pub stale: bool,
+}
+
+/// How long a probe is believed: three of the nodes' minutes.
+const PROBE_FRESH_SECS: u64 = 180;
+
+impl From<fcp_core::siprec::SiprecServerProbe> for SiprecProbeResponse {
+    fn from(p: fcp_core::siprec::SiprecServerProbe) -> Self {
+        let checked_at = secs(p.checked_at);
+        Self {
+            node_id: p.node_id,
+            up: p.up,
+            status: p.status,
+            latency_ms: p.latency_ms,
+            error: p.error,
+            checked_at,
+            since: secs(p.since),
+            stale: secs(SystemTime::now()).saturating_sub(checked_at) > PROBE_FRESH_SECS,
+        }
+    }
+}
+
+/// Each server's probes, by its URI. A store without them leaves none.
+async fn with_probes(state: &ApiState, servers: &mut [SiprecServerResponse]) {
+    let Some(store) = state
+        .storage
+        .as_ref()
+        .and_then(|s| s.call_recording_store())
+    else {
+        return;
+    };
+    let probes = match store.list_siprec_probes().await {
+        Ok(probes) => probes,
+        Err(e) => {
+            tracing::warn!(error = %e, "Could not read the recording servers' probes");
+            return;
+        }
+    };
+    for server in servers.iter_mut() {
+        server.probes = probes
+            .iter()
+            .filter(|p| p.server_uri == server.uri)
+            .cloned()
+            .map(SiprecProbeResponse::from)
+            .collect();
     }
 }
 
@@ -329,11 +400,12 @@ pub async fn list_servers(
     axum::extract::Query(page): axum::extract::Query<crate::page::PageQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
     require_platform(&identity)?;
-    let servers: Vec<SiprecServerResponse> = list_of(storage(&state)?, "server")
+    let mut servers: Vec<SiprecServerResponse> = list_of(storage(&state)?, "server")
         .await?
         .into_iter()
         .filter_map(SiprecServerResponse::new)
         .collect();
+    with_probes(&state, &mut servers).await;
     Ok(Json(crate::page::paginate(
         servers,
         &page,
@@ -470,11 +542,12 @@ pub async fn list_tenant_servers(
     tenant: crate::auth::TenantContext,
     axum::extract::Query(page): axum::extract::Query<crate::page::PageQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let servers: Vec<SiprecServerResponse> = rows_of(storage(&state)?, Some(&tenant.0))
+    let mut servers: Vec<SiprecServerResponse> = rows_of(storage(&state)?, Some(&tenant.0))
         .await?
         .into_iter()
         .filter_map(SiprecServerResponse::new)
         .collect();
+    with_probes(&state, &mut servers).await;
     Ok(Json(crate::page::paginate(
         servers,
         &page,
@@ -1013,4 +1086,77 @@ pub async fn list_sessions(
         })
         .transpose()?;
     Ok(Json(sessions_page(&state, tenant, query).await?))
+}
+
+// ─── A test (docs/SIPREC.md §4.5) ────────────────────────────────────────
+
+/// Ask a call manager to send server `id` OPTIONS now.
+async fn test_of(state: &ApiState, id: &str) -> Result<SiprecProbeResponse, ApiError> {
+    let supervisor = state.call_supervisor.as_ref().ok_or_else(|| {
+        ApiError::ServiceUnavailable("no call manager can be reached".to_string())
+    })?;
+    let (status, body) = supervisor
+        .test_siprec_server(id)
+        .await
+        .map_err(ApiError::ServiceUnavailable)?;
+    match status {
+        200..=299 => {
+            let probe: fcp_core::siprec::SiprecServerProbe = serde_json::from_value(body)
+                .map_err(|e| ApiError::Internal(format!("the node's answer: {e}")))?;
+            tracing::info!(server = %probe.server_uri, node = %probe.node_id, up = probe.up,
+                "Tested a recording server");
+            Ok(probe.into())
+        }
+        404 => Err(ApiError::NotFound(format!("SIPREC server {id} not found"))),
+        _ => Err(ApiError::ServiceUnavailable(
+            body["error"]
+                .as_str()
+                .unwrap_or("the call manager could not test the server")
+                .to_string(),
+        )),
+    }
+}
+
+/// POST /api/v1/system/siprec/servers/{id}/test — OPTIONS from a call
+/// manager now: whether the server answers, with what, how fast.
+#[utoipa::path(
+    post,
+    path = "/api/v1/system/siprec/servers/{id}/test",
+    tag = "trunks",
+    operation_id = "siprec_servers_test",
+    params(("id" = String, Path)),
+    responses(
+        (status = 200, description = "OK", body = SiprecProbeResponse),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn test_server(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_platform(&identity)?;
+    by_id(storage(&state)?, &id, "server").await?;
+    Ok(Json(test_of(&state, &id).await?))
+}
+
+/// POST /api/v1/siprec/servers/{id}/test — the tenant's own server.
+#[utoipa::path(
+    post,
+    path = "/api/v1/siprec/servers/{id}/test",
+    tag = "trunks",
+    operation_id = "tenant_siprec_servers_test",
+    params(("id" = String, Path)),
+    responses(
+        (status = 200, description = "OK", body = SiprecProbeResponse),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn test_tenant_server(
+    State(state): State<ApiState>,
+    tenant: crate::auth::TenantContext,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    by_id_of(storage(&state)?, &id, "server", Some(&tenant.0)).await?;
+    Ok(Json(test_of(&state, &id).await?))
 }

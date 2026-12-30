@@ -739,6 +739,7 @@ from .sip_block_settings import SipBlockSettings
 from .sip_trace_list_response import SipTraceListResponse
 from .sip_trace_response import SipTraceResponse
 from .siprec_direction import SiprecDirection
+from .siprec_probe_response import SiprecProbeResponse
 from .siprec_rule_request import SiprecRuleRequest
 from .siprec_rule_response import SiprecRuleResponse
 from .siprec_server_request import SiprecServerRequest
@@ -1675,6 +1676,7 @@ __all__ = (
     "SignupResponse",
     "SipBlockSettings",
     "SiprecDirection",
+    "SiprecProbeResponse",
     "SiprecRuleRequest",
     "SiprecRuleResponse",
     "SiprecServerRequest",

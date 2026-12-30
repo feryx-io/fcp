@@ -859,7 +859,9 @@ pub async fn http_request(
     }
     stream.write_all(request.as_bytes()).await?;
     let mut raw = Vec::new();
-    tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut raw))
+    // Longer than a node's own five-second waits (a recording server's
+    // OPTIONS), so a route that waits one out is answered.
+    tokio::time::timeout(Duration::from_secs(15), stream.read_to_end(&mut raw))
         .await
         .map_err(|_| anyhow::anyhow!("read timeout"))??;
     let text = String::from_utf8_lossy(&raw);

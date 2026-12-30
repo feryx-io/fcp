@@ -329,6 +329,28 @@ impl SiprecSessionRecord {
     }
 }
 
+/// What one node's OPTIONS to a recording server last found
+/// (`docs/SIPREC.md` §4.2): sent once a minute by every node that records
+/// to SIPREC, and on a test.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SiprecServerProbe {
+    pub node_id: String,
+    pub server_uri: String,
+    /// It answered, with any status.
+    pub up: bool,
+    /// The status it answered with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency_ms: Option<u64>,
+    /// Why it is down.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub checked_at: SystemTime,
+    /// When it last went up or down, as this node saw it.
+    pub since: SystemTime,
+}
+
 /// Which SIPREC sessions to list, newest first.
 #[derive(Debug, Clone, Default)]
 pub struct SiprecSessionFilter {

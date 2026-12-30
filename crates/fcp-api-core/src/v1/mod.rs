@@ -1664,6 +1664,8 @@ pub fn router() -> Router<ApiState> {
         // (docs/SIPREC.md §4.5).
         .route("/siprec/sessions", get(siprec::list_tenant_sessions))
         .route("/system/siprec/sessions", get(siprec::list_sessions))
+        .route("/siprec/servers/:id/test", post(siprec::test_tenant_server))
+        .route("/system/siprec/servers/:id/test", post(siprec::test_server))
         // A tenant's own SIPREC servers (docs/SIPREC.md §2.3).
         .route(
             "/siprec/servers",
