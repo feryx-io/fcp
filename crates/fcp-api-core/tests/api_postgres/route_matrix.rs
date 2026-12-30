@@ -180,6 +180,15 @@ async fn seed_tenant_b(app: &App) -> Seeded {
     ids.insert("/groups", group);
     ids.insert("/groups/:id/members", user.into());
 
+    let recorder = make_in_b(
+        app,
+        "/api/v1/siprec/servers",
+        json!({"name": "Bravo recorder", "uri": "sip:rec@bravo.example.com"}),
+        "id",
+    )
+    .await;
+    ids.insert("/siprec/servers", recorder);
+
     let location = make_in_b(
         app,
         "/api/v1/locations",

@@ -2971,6 +2971,114 @@ async fn a_call_recorded_to_siprec_reaches_the_server_on_its_labelled_streams() 
     stack.finish().await;
 }
 
+/// A tenant's own recording server (`docs/SIPREC.md` §2.3) records its
+/// calls before any of the platform's, its digest challenge answered with
+/// the server's account; a platform server not offered to tenants is never
+/// tried, and one offered takes the call when the tenant's will not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_tenant_s_own_recording_server_comes_first_and_is_answered_its_challenge() {
+    use fcp_core::siprec::{RecordingServer, SiprecAuth};
+    use fcp_testkit::siprec::{SrsBehaviour, StandInSrs};
+
+    let stack = stack_or_skip!();
+    let server = |name: &str, srs: &StandInSrs, priority: u32, offered: bool| RecordingServer {
+        name: name.into(),
+        uri: srs.uri(),
+        enabled: true,
+        priority,
+        required: false,
+        srtp: Default::default(),
+        offered,
+        auth: None,
+    };
+    let hidden = StandInSrs::start().await.unwrap();
+    let offered = StandInSrs::start().await.unwrap();
+    let theirs = StandInSrs::start().await.unwrap();
+    theirs.require_digest("recorder.example.com", "fcp", "s3cret");
+    // The platform's first by priority, and still after the tenant's.
+    stack
+        .seed
+        .recording_server_entry(server("hidden", &hidden, 1, false))
+        .await;
+    stack
+        .seed
+        .recording_server_entry(server("offered", &offered, 2, true))
+        .await;
+    stack
+        .seed
+        .tenant_recording_server(
+            stack.seed.tenant_id,
+            RecordingServer {
+                auth: Some(SiprecAuth {
+                    username: "fcp".into(),
+                    password: Some("s3cret".into()),
+                }),
+                ..server("ours", &theirs, 50, false)
+            },
+        )
+        .await;
+    let (_alice, alice_phone, bob, bob_phone) = two_phones(&stack).await;
+
+    let mut sessions = Vec::new();
+    for round in 0..2 {
+        let alice_call = alice_phone.call(&bob.extension).await.unwrap();
+        let Some(incoming) = bob_phone.incoming(SOON).await else {
+            stack.fail("Bob's phone did not ring", &alice_phone).await;
+        };
+        let bob_call = incoming.answer().await.unwrap();
+        alice_call.answered(SOON).await.unwrap();
+        // The round before's call may still be listed as it ends.
+        let calls = stack.get("/calls").await;
+        let call_id = calls["calls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["state"] == "Established")
+            .map(|c| c["call_id"].as_str().unwrap().to_string())
+            .expect("an established call");
+        let (code, started) = stack
+            .post(
+                &format!("/calls/{call_id}/recording/start"),
+                r#"{"destinations": ["siprec"]}"#,
+            )
+            .await;
+        assert_eq!(code, 200, "round {round}: {started}");
+        sessions.push(
+            started["siprec"]["server"]
+                .as_str()
+                .unwrap_or("")
+                .to_string(),
+        );
+        alice_call.hangup().await.unwrap();
+        assert!(bob_call.ended(SOON).await);
+        // The tenant's server will not take the next.
+        theirs.set_behaviour(SrsBehaviour::Refuse(503));
+    }
+    assert_eq!(
+        sessions,
+        vec![theirs.uri(), offered.uri()],
+        "the tenant's own first, then the platform's offered"
+    );
+    // Each call's INVITE challenged and proved, the second then refused.
+    assert_eq!(
+        theirs.proved(),
+        vec!["fcp", "fcp"],
+        "the challenge answered"
+    );
+    assert!(
+        theirs
+            .received_of("INVITE")
+            .iter()
+            .any(|i| i.status == Some(401)),
+        "the server challenged first"
+    );
+    assert!(
+        hidden.received_of("INVITE").is_empty(),
+        "a platform server not offered to tenants is never tried"
+    );
+    stack.finish().await;
+}
+
 /// SIPREC asked for when the platform has no server, or the server
 /// refuses: alone it is refused (409, 502) and the call goes on
 /// unrecorded; with a file, the file is kept and the SIPREC failure said.
@@ -5470,6 +5578,8 @@ async fn a_server_over_tls_is_sent_srtp_and_one_that_must_not_be_sent_plain_is_p
             priority: 10,
             required: false,
             srtp: SiprecSrtp::Required,
+            offered: true,
+            auth: None,
         })
         .await;
     stack

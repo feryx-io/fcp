@@ -2379,6 +2379,17 @@ pub trait TrunkStore: Send + Sync {
             "this store keeps no SIPREC servers or rules"
         ))
     }
+
+    /// Tenants' own recording servers (`docs/SIPREC.md` §2.3), by
+    /// priority then name: `tenant`'s, or every tenant's when `None`.
+    /// [`Self::list_siprec`] lists the platform's alone.
+    async fn list_tenant_siprec(
+        &self,
+        tenant: Option<&crate::TenantId>,
+    ) -> Result<Vec<crate::siprec::StoredSiprec>> {
+        let _ = tenant;
+        Ok(Vec::new())
+    }
 }
 
 /// Routing rule storage operations.
@@ -5671,6 +5682,13 @@ impl TrunkStore for DynStorage {
 
     async fn delete_siprec(&self, id: &str) -> Result<bool> {
         self.trunk_store.delete_siprec(id).await
+    }
+
+    async fn list_tenant_siprec(
+        &self,
+        tenant: Option<&crate::TenantId>,
+    ) -> Result<Vec<crate::siprec::StoredSiprec>> {
+        self.trunk_store.list_tenant_siprec(tenant).await
     }
 }
 

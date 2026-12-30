@@ -2057,6 +2057,148 @@ async fn siprec_servers_and_rules_are_the_platforms_and_move_once() {
     app.finish().await;
 }
 
+/// A tenant keeps its own recording servers (`docs/SIPREC.md` §2.3): its
+/// own and no one else's, the platform's apart, a digest password written
+/// and never read back, and a platform server offered only by the
+/// platform.
+#[tokio::test]
+async fn a_tenant_keeps_its_own_recording_servers() {
+    use fcp_core::storage::TrunkStore;
+    let app = require_app!();
+    let mine = "/api/v1/siprec/servers";
+    let b = app.tenant_b.to_string();
+    let as_b = [(AUTH_HEADER, BEARER), ("x-fcp-tenant-id", b.as_str())];
+
+    let made = app
+        .admin(
+            Method::POST,
+            mine,
+            Some(json!({
+                "name": "ours", "uri": "sip:rec@ours.example.com", "priority": 2,
+                "username": "fcp", "password": "s3cret"
+            })),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    assert_eq!(made.json["username"], "fcp");
+    assert_eq!(made.json["has_password"], true);
+    assert_eq!(made.json["offered"], false);
+    assert!(!made.text.contains("s3cret"), "{}", made.text);
+    let id = made.json["id"].as_str().unwrap().to_string();
+    let path = format!("{mine}/{id}");
+
+    // Refused: offered by a tenant, an account without a password, a name
+    // the tenant has.
+    for (body, code) in [
+        (
+            json!({"name": "o", "uri": "sip:x@y", "offered": true}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"name": "o", "uri": "sip:x@y", "username": "u"}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"name": "ours", "uri": "sip:x@y"}),
+            StatusCode::CONFLICT,
+        ),
+    ] {
+        let res = app.admin(Method::POST, mine, Some(body.clone())).await;
+        assert_eq!(res.status, code, "{body}: {}", res.text);
+    }
+
+    // A PUT without the password keeps it; an empty one with the account
+    // is refused; dropping the account drops it.
+    let kept = app
+        .admin(
+            Method::PUT,
+            &path,
+            Some(json!({"name": "ours", "uri": "sips:rec@ours.example.com", "username": "fcp"})),
+        )
+        .await;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.text);
+    assert_eq!(kept.json["has_password"], true, "{}", kept.text);
+    let stored = app.storage.get_siprec(&id).await.unwrap().unwrap();
+    let fcp_core::siprec::SiprecEntry::Server(server) = &stored.entry else {
+        panic!("a server")
+    };
+    assert_eq!(
+        server.auth.as_ref().and_then(|a| a.password.as_deref()),
+        Some("s3cret"),
+        "the password opened from where it is sealed"
+    );
+    assert_eq!(stored.tenant_id, Some(app.tenant_a));
+    let emptied = app
+        .admin(
+            Method::PUT,
+            &path,
+            Some(json!({"name": "ours", "uri": "sip:x@y", "username": "fcp", "password": ""})),
+        )
+        .await;
+    assert_eq!(emptied.status, StatusCode::BAD_REQUEST, "{}", emptied.text);
+
+    // Another tenant neither sees nor touches it, and may use the name.
+    let theirs = app.send(Method::GET, &path, &as_b, None).await;
+    assert_eq!(theirs.status, StatusCode::NOT_FOUND, "{}", theirs.text);
+    let gone = app.send(Method::DELETE, &path, &as_b, None).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND, "{}", gone.text);
+    let listed = app.send(Method::GET, mine, &as_b, None).await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    assert_eq!(
+        listed.json.as_array().map(Vec::len),
+        Some(0),
+        "{}",
+        listed.text
+    );
+    let same_name = app
+        .send(
+            Method::POST,
+            mine,
+            &as_b,
+            Some(json!({"name": "ours", "uri": "sip:rec@b.example.com"})),
+        )
+        .await;
+    assert_eq!(same_name.status, StatusCode::CREATED, "{}", same_name.text);
+
+    // The platform's routes are the platform's: a tenant's server is not
+    // there, and a platform server is offered when the platform says so.
+    let platform = "/api/v1/system/siprec/servers";
+    let not_there = app
+        .admin(Method::GET, &format!("{platform}/{id}"), None)
+        .await;
+    assert_eq!(
+        not_there.status,
+        StatusCode::NOT_FOUND,
+        "{}",
+        not_there.text
+    );
+    let listed = app.admin(Method::GET, platform, None).await;
+    assert!(!listed.text.contains(&id), "{}", listed.text);
+    let offered = app
+        .admin(
+            Method::POST,
+            platform,
+            Some(json!({"name": "shared", "uri": "sip:rec@platform.example.com", "offered": true})),
+        )
+        .await;
+    assert_eq!(offered.status, StatusCode::CREATED, "{}", offered.text);
+    assert_eq!(offered.json["offered"], true);
+    let listed = app.admin(Method::GET, mine, None).await;
+    assert_eq!(
+        listed.json.as_array().map(Vec::len),
+        Some(1),
+        "the tenant's list is its own: {}",
+        listed.text
+    );
+    let all = app.storage.list_tenant_siprec(None).await.unwrap();
+    assert_eq!(all.len(), 2, "both tenants'");
+
+    // Deleted by its tenant.
+    let deleted = app.admin(Method::DELETE, &path, None).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.text);
+    app.finish().await;
+}
+
 #[tokio::test]
 async fn push_apps_are_the_platforms_their_keys_never_shown_and_move_once() {
     use fcp_api_core::v1::content_import::move_node_content;

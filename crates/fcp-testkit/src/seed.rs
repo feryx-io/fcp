@@ -346,6 +346,9 @@ impl Seed {
             priority,
             required,
             srtp: Default::default(),
+            // The tests' calls are tenants' calls: offered to them.
+            offered: true,
+            auth: None,
         })
         .await
     }
@@ -363,6 +366,23 @@ impl Seed {
             .put_siprec(&row)
             .await
             .expect("seed recording server");
+        row.id
+    }
+
+    /// A recording server of `tenant`'s own (`docs/SIPREC.md` §2.3).
+    pub async fn tenant_recording_server(
+        &self,
+        tenant: TenantId,
+        server: fcp_core::siprec::RecordingServer,
+    ) -> String {
+        use fcp_core::siprec::{SiprecEntry, StoredSiprec};
+        use fcp_core::storage::TrunkStore;
+        let mut row = StoredSiprec::new(SiprecEntry::Server(server));
+        row.tenant_id = Some(tenant);
+        self.storage
+            .put_siprec(&row)
+            .await
+            .expect("seed a tenant's recording server");
         row.id
     }
 

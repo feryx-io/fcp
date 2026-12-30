@@ -540,7 +540,7 @@ impl CallRecorder {
         // SIPREC alone is refused at once; beside a file, the file goes on.
         let mut siprec_outcome = None;
         let servers = if destinations.siprec {
-            match self.siprec_servers().await {
+            match self.siprec_servers(Some(&tenant)).await {
                 Ok(servers) => servers,
                 Err(e) if destinations.file => {
                     siprec_outcome = Some(SiprecOutcome::Failed {
@@ -816,9 +816,13 @@ impl CallRecorder {
         Ok((row, file))
     }
 
-    /// The platform's enabled SIPREC servers, to be tried in this order:
-    /// by priority, those known to be down (`docs/SIPREC.md` §4.2) last.
-    async fn siprec_servers(&self) -> Result<Vec<RecordingServer>, RecordingError> {
+    /// The enabled SIPREC servers a call of `tenant` may record to, in the
+    /// order they are tried: [`Servers::for_tenant`]'s, those known to be
+    /// down (`docs/SIPREC.md` §4.2) last.
+    pub async fn siprec_servers(
+        &self,
+        tenant: Option<&fcp_core::TenantId>,
+    ) -> Result<Vec<RecordingServer>, RecordingError> {
         let Some(client) = self.siprec.get() else {
             return Err(RecordingError::NoRecordingServer);
         };
@@ -827,10 +831,11 @@ impl CallRecorder {
             storage: self.storage.clone(),
         };
         let mut servers = source
-            .enabled()
+            .for_tenant(tenant)
             .await
             .map_err(|e| RecordingError::Siprec(format!("the servers could not be read: {e}")))?;
-        servers.sort_by_key(|s| (client.down.contains_key(&s.uri), s.priority));
+        // Stable: the source's order kept among those up, and among those down.
+        servers.sort_by_key(|s| client.down.contains_key(&s.uri));
         if servers.is_empty() {
             return Err(RecordingError::NoRecordingServer);
         }
@@ -902,6 +907,10 @@ impl CallRecorder {
             caller: party_on(call, LegSide::A),
             callee,
             media_ip,
+            account: server
+                .auth
+                .as_ref()
+                .and_then(|a| Some((a.username.clone(), a.password.clone()?))),
         };
         crate::siprec::SiprecSession::start(&client.uac, media, &server.uri, secure, &recorded)
             .await
@@ -949,7 +958,7 @@ impl CallRecorder {
         else {
             return;
         };
-        let servers: Vec<RecordingServer> = match self.siprec_servers().await {
+        let servers: Vec<RecordingServer> = match self.siprec_servers(Some(&call.tenant_id)).await {
             Ok(servers) => servers.into_iter().filter(|s| s.uri != left).collect(),
             Err(_) => Vec::new(),
         };
@@ -1124,22 +1133,66 @@ struct Servers {
     storage: Option<Arc<fcp_core::DynStorage>>,
 }
 
+fn servers_of(rows: Vec<fcp_core::siprec::StoredSiprec>) -> Vec<RecordingServer> {
+    rows.into_iter()
+        .filter_map(|s| match s.entry {
+            fcp_core::siprec::SiprecEntry::Server(server) if server.enabled => Some(server),
+            _ => None,
+        })
+        .collect()
+}
+
 impl Servers {
-    /// The enabled servers.
-    async fn enabled(&self) -> anyhow::Result<Vec<RecordingServer>> {
-        let all = match (self.from.get(), &self.storage) {
-            (Some(source), _) => source(),
-            (None, Some(storage)) => fcp_core::storage::TrunkStore::list_siprec(storage.as_ref())
-                .await?
-                .into_iter()
-                .filter_map(|s| match s.entry {
-                    fcp_core::siprec::SiprecEntry::Server(server) => Some(server),
-                    _ => None,
-                })
-                .collect(),
+    /// The enabled servers a call of `tenant` may record to, in order: a
+    /// host's own list ([`CallRecorder::set_siprec_servers`]) by priority;
+    /// else the tenant's own servers by priority, then the platform's
+    /// offered to tenants (`docs/SIPREC.md` §7, Q4) by priority. With no
+    /// tenant, the platform's alone, offered or not.
+    async fn for_tenant(
+        &self,
+        tenant: Option<&fcp_core::TenantId>,
+    ) -> anyhow::Result<Vec<RecordingServer>> {
+        use fcp_core::storage::TrunkStore;
+        let mut servers = match (self.from.get(), &self.storage) {
+            (Some(source), _) => {
+                let mut own: Vec<_> = source().into_iter().filter(|s| s.enabled).collect();
+                own.sort_by_key(|s| s.priority);
+                return Ok(own);
+            }
+            (None, Some(storage)) => {
+                let mut platform = servers_of(storage.list_siprec().await?);
+                platform.sort_by_key(|s| s.priority);
+                match tenant {
+                    None => platform,
+                    Some(tenant) => {
+                        let mut own = servers_of(storage.list_tenant_siprec(Some(tenant)).await?);
+                        own.sort_by_key(|s| s.priority);
+                        own.extend(platform.into_iter().filter(|s| s.offered));
+                        own
+                    }
+                }
+            }
             (None, None) => Vec::new(),
         };
-        Ok(all.into_iter().filter(|s| s.enabled).collect())
+        // A URI named twice is tried once.
+        let mut seen = std::collections::HashSet::new();
+        servers.retain(|s| seen.insert(s.uri.clone()));
+        Ok(servers)
+    }
+
+    /// Every enabled server, the platform's and every tenant's: what the
+    /// probe sends OPTIONS to.
+    async fn every(&self) -> anyhow::Result<Vec<RecordingServer>> {
+        use fcp_core::storage::TrunkStore;
+        match (self.from.get(), &self.storage) {
+            (Some(source), _) => Ok(source().into_iter().filter(|s| s.enabled).collect()),
+            (None, Some(storage)) => {
+                let mut all = servers_of(storage.list_siprec().await?);
+                all.extend(servers_of(storage.list_tenant_siprec(None).await?));
+                Ok(all)
+            }
+            (None, None) => Ok(Vec::new()),
+        }
     }
 }
 
@@ -1154,7 +1207,7 @@ async fn probe_servers(
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         every.tick().await;
-        let servers = match source.enabled().await {
+        let servers = match source.every().await {
             Ok(servers) => servers,
             Err(e) => {
                 debug!(error = %e, "Recording servers not read for their probe");

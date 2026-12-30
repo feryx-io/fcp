@@ -238,7 +238,7 @@ struct InviteAccount {
 }
 
 /// A digest parameter's value in an `Authorization`-style header.
-fn digest_param(header: &str, name: &str) -> Option<String> {
+pub(crate) fn digest_param(header: &str, name: &str) -> Option<String> {
     let rest = header.split_once(' ').map_or(header, |(_, r)| r);
     rest.split(',').find_map(|part| {
         let (k, v) = part.trim().split_once('=')?;
