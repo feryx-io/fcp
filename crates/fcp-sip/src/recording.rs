@@ -221,7 +221,13 @@ pub struct CallRecorder {
     /// Each SIPREC session's SIP Call-ID, to the call it records.
     siprec_dialogs: DashMap<String, CallId>,
     on_required_lost: std::sync::OnceLock<RequiredLost>,
+    /// Where the SIPREC servers come from when not the platform's rows
+    /// alone: the SBC's, its file's beside the rows (`docs/SIPREC.md` S3).
+    servers_from: Arc<std::sync::OnceLock<ServerSource>>,
 }
+
+/// The recording servers a host keeps for itself, as they are now.
+pub type ServerSource = Arc<dyn Fn() -> Vec<RecordingServer> + Send + Sync>;
 
 impl CallRecorder {
     pub fn new(
@@ -237,7 +243,15 @@ impl CallRecorder {
             siprec: std::sync::OnceLock::new(),
             siprec_dialogs: DashMap::new(),
             on_required_lost: std::sync::OnceLock::new(),
+            servers_from: Arc::default(),
         }
+    }
+
+    /// Take the SIPREC servers from `source` rather than the platform's
+    /// rows (the SBC's merge of its file and the rows). The first call
+    /// wins.
+    pub fn set_siprec_servers(&self, source: ServerSource) {
+        let _ = self.servers_from.set(source);
     }
 
     /// Let recordings go to SIPREC: the node's SIP client sends the
@@ -249,7 +263,14 @@ impl CallRecorder {
         media_ip: fcp_core::live::Slot<String>,
     ) {
         let down = Arc::new(DashMap::new());
-        let probe = (Arc::clone(&uac), Arc::clone(&down), self.storage.clone());
+        let probe = (
+            Arc::clone(&uac),
+            Arc::clone(&down),
+            Servers {
+                from: Arc::clone(&self.servers_from),
+                storage: self.storage.clone(),
+            },
+        );
         if self
             .siprec
             .set(SiprecClient {
@@ -259,10 +280,10 @@ impl CallRecorder {
             })
             .is_ok()
         {
-            if let (Ok(runtime), (uac, down, Some(storage))) =
+            if let (Ok(runtime), (uac, down, servers)) =
                 (tokio::runtime::Handle::try_current(), probe)
             {
-                runtime.spawn(probe_servers(uac, down, storage));
+                runtime.spawn(probe_servers(uac, down, servers));
             }
         }
     }
@@ -801,11 +822,12 @@ impl CallRecorder {
         let Some(client) = self.siprec.get() else {
             return Err(RecordingError::NoRecordingServer);
         };
-        let storage = self
-            .storage
-            .as_ref()
-            .ok_or(RecordingError::NoRecordingServer)?;
-        let mut servers = enabled_servers(storage)
+        let source = Servers {
+            from: Arc::clone(&self.servers_from),
+            storage: self.storage.clone(),
+        };
+        let mut servers = source
+            .enabled()
             .await
             .map_err(|e| RecordingError::Siprec(format!("the servers could not be read: {e}")))?;
         servers.sort_by_key(|s| (client.down.contains_key(&s.uri), s.priority));
@@ -1095,17 +1117,30 @@ impl CallRecorder {
 }
 
 /// The platform's enabled SIPREC recording servers.
-async fn enabled_servers(
-    storage: &Arc<fcp_core::DynStorage>,
-) -> anyhow::Result<Vec<RecordingServer>> {
-    let stored = fcp_core::storage::TrunkStore::list_siprec(storage.as_ref()).await?;
-    Ok(stored
-        .into_iter()
-        .filter_map(|s| match s.entry {
-            fcp_core::siprec::SiprecEntry::Server(server) if server.enabled => Some(server),
-            _ => None,
-        })
-        .collect())
+/// Where a recorder's servers come from: its host's list, else the
+/// platform's rows, else none.
+struct Servers {
+    from: Arc<std::sync::OnceLock<ServerSource>>,
+    storage: Option<Arc<fcp_core::DynStorage>>,
+}
+
+impl Servers {
+    /// The enabled servers.
+    async fn enabled(&self) -> anyhow::Result<Vec<RecordingServer>> {
+        let all = match (self.from.get(), &self.storage) {
+            (Some(source), _) => source(),
+            (None, Some(storage)) => fcp_core::storage::TrunkStore::list_siprec(storage.as_ref())
+                .await?
+                .into_iter()
+                .filter_map(|s| match s.entry {
+                    fcp_core::siprec::SiprecEntry::Server(server) => Some(server),
+                    _ => None,
+                })
+                .collect(),
+            (None, None) => Vec::new(),
+        };
+        Ok(all.into_iter().filter(|s| s.enabled).collect())
+    }
 }
 
 /// Send each recording server OPTIONS once a minute: one that answers
@@ -1113,13 +1148,13 @@ async fn enabled_servers(
 async fn probe_servers(
     uac: Arc<crate::uac::SipUserAgentClient>,
     down: Arc<DashMap<String, std::time::Instant>>,
-    storage: Arc<fcp_core::DynStorage>,
+    source: Servers,
 ) {
     let mut every = tokio::time::interval(PROBE_EVERY);
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         every.tick().await;
-        let servers = match enabled_servers(&storage).await {
+        let servers = match source.enabled().await {
             Ok(servers) => servers,
             Err(e) => {
                 debug!(error = %e, "Recording servers not read for their probe");

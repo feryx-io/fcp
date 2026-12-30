@@ -489,10 +489,7 @@ async fn run() -> Result<()> {
     }
 
     // 12b. The SIPREC recorder, which records by the policy as it is.
-    let siprec_recorder = Arc::new(siprec::SiprecRecorder::new(
-        Arc::clone(&siprec_targets),
-        Arc::clone(&uac),
-    ));
+    let siprec_recorder = Arc::new(siprec::SiprecRecorder::new(Arc::clone(&siprec_targets)));
 
     // 12b2. The quality tracker (needed by hooks AND TrunkRouter), made
     // always and recording while LCR or per-trunk metrics are on (L4).
@@ -687,6 +684,11 @@ async fn run() -> Result<()> {
         // each caller is (docs/E911_BLOCK_2.md §6.2).
         .with_client_address_vouching(sbc_config.e911.vouch_client_address),
     );
+    // The policy's calls are recorded by the handler's recorder, as a call
+    // manager records (`docs/SIPREC.md` S3): forked at the relay, to the
+    // servers this SBC runs.
+    siprec_recorder.attach(Arc::clone(handler.call_recorder()));
+    handler.install_recording_hooks();
 
     // 19. What is built from the platform's trunks — the peer map ingress
     //     trunk identification and STIR/SHAKEN go by, the header rules and
