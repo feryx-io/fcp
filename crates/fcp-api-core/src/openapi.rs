@@ -619,6 +619,8 @@ use utoipa::{Modify, OpenApi};
         crate::v1::siprec::get_tenant_server,
         crate::v1::siprec::update_tenant_server,
         crate::v1::siprec::delete_tenant_server,
+        crate::v1::siprec::list_tenant_sessions,
+        crate::v1::siprec::list_sessions,
         crate::v1::siprec::list_rules,
         crate::v1::siprec::create_rule,
         crate::v1::siprec::get_rule,

@@ -3438,3 +3438,82 @@ async fn keys_promoted_after_a_nodes_import_are_taken_from_its_file_once() {
     );
     app.finish().await;
 }
+
+/// A call's SIPREC sessions are listed for its tenant, and for a platform
+/// administrator across tenants (`docs/SIPREC.md` §4.5).
+#[tokio::test]
+async fn siprec_sessions_are_listed_by_tenant() {
+    use fcp_core::siprec::{RecordingServer, SiprecSessionOutcome, SiprecSessionRecord};
+    let app = require_app!();
+    use fcp_core::recording::CallRecordingStore;
+    let store =
+        fcp_storage_postgres::recording::PostgresRecordingStore::new(app.storage.pool().clone());
+    let server = RecordingServer {
+        name: "rec".into(),
+        uri: "sip:rec@srs.example".into(),
+        enabled: true,
+        priority: 1,
+        required: false,
+        srtp: Default::default(),
+        offered: false,
+        auth: None,
+    };
+    let mut ours = SiprecSessionRecord::new(app.tenant_a, "call-a", &server);
+    ours.outcome = SiprecSessionOutcome::Failed;
+    ours.reason = Some("the recording server refused: 503".into());
+    ours.ended_at = Some(ours.started_at);
+    let theirs = SiprecSessionRecord::new(app.tenant_b, "call-b", &server);
+    store.create_siprec_session(&ours).await.unwrap();
+    store.create_siprec_session(&theirs).await.unwrap();
+
+    let a = app
+        .admin(Method::GET, "/api/v1/siprec/sessions", None)
+        .await;
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+    let rows = a.json.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{}", a.text);
+    assert_eq!(rows[0]["id"], ours.id.as_str());
+    assert_eq!(rows[0]["outcome"], "failed");
+    assert_eq!(rows[0]["call_id"], "call-a");
+
+    let b = app.tenant_b.to_string();
+    let as_b = [(AUTH_HEADER, BEARER), ("x-fcp-tenant-id", b.as_str())];
+    let theirs_listed = app
+        .send(
+            Method::GET,
+            "/api/v1/siprec/sessions?outcome=recording",
+            &as_b,
+            None,
+        )
+        .await;
+    assert_eq!(
+        theirs_listed.status,
+        StatusCode::OK,
+        "{}",
+        theirs_listed.text
+    );
+    let rows = theirs_listed.json.as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], theirs.id.as_str());
+
+    let bad = app
+        .admin(Method::GET, "/api/v1/siprec/sessions?outcome=lost", None)
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{}", bad.text);
+
+    let all = app
+        .admin(Method::GET, "/api/v1/system/siprec/sessions?limit=1", None)
+        .await;
+    assert_eq!(all.status, StatusCode::OK, "{}", all.text);
+    assert_eq!(all.json.as_array().unwrap().len(), 1);
+    assert!(all.body["next_cursor"].is_string(), "{}", all.text);
+    let one = app
+        .admin(
+            Method::GET,
+            &format!("/api/v1/system/siprec/sessions?tenant_id={}", app.tenant_b),
+            None,
+        )
+        .await;
+    assert_eq!(one.json.as_array().unwrap().len(), 1, "{}", one.text);
+    assert_eq!(one.json[0]["id"], theirs.id.as_str());
+}

@@ -775,6 +775,105 @@ fn pick_stream<'s>(streams: &'s [Answered], label: &str, index: usize) -> Option
     by_label.or_else(|| streams.get(index))
 }
 
+/// A node's SIPREC counts for its `/metrics` (`docs/SIPREC.md` §4.5):
+/// sessions up now, sessions started and ended, servers' refusals, calls
+/// no server took, and packets forked.
+#[derive(Debug, Default)]
+pub struct SiprecCounters {
+    up: std::sync::atomic::AtomicU64,
+    started: std::sync::atomic::AtomicU64,
+    ended_by_node: std::sync::atomic::AtomicU64,
+    ended_by_server: std::sync::atomic::AtomicU64,
+    refused: std::sync::atomic::AtomicU64,
+    unrecorded: std::sync::atomic::AtomicU64,
+    packets: std::sync::atomic::AtomicU64,
+}
+
+impl SiprecCounters {
+    /// The process's counters.
+    pub fn global() -> &'static SiprecCounters {
+        static COUNTERS: std::sync::OnceLock<SiprecCounters> = std::sync::OnceLock::new();
+        COUNTERS.get_or_init(SiprecCounters::default)
+    }
+
+    /// A server took a call.
+    pub fn started(&self) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.started.fetch_add(1, Relaxed);
+        self.up.fetch_add(1, Relaxed);
+    }
+
+    /// A session ended, by the node or by its server, having forked
+    /// `packets`.
+    pub fn ended(&self, by_server: bool, packets: u64) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let mut up = self.up.load(Relaxed);
+        while up > 0 {
+            match self.up.compare_exchange_weak(up, up - 1, Relaxed, Relaxed) {
+                Ok(_) => break,
+                Err(now) => up = now,
+            }
+        }
+        if by_server {
+            self.ended_by_server.fetch_add(1, Relaxed);
+        } else {
+            self.ended_by_node.fetch_add(1, Relaxed);
+        }
+        self.packets.fetch_add(packets, Relaxed);
+    }
+
+    /// A server did not take a call.
+    pub fn refused(&self) {
+        self.refused
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// No server took a call that was to be recorded to one.
+    pub fn unrecorded(&self) {
+        self.unrecorded
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Sessions up now.
+    pub fn up(&self) -> u64 {
+        self.up.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Prometheus text; `labels` (`node="…"`) prepended to each series'.
+    pub fn prometheus(&self, labels: &str) -> String {
+        use std::sync::atomic::Ordering::Relaxed;
+        let sep = if labels.is_empty() { "" } else { "," };
+        format!(
+            "# HELP fcp_siprec_sessions_up SIPREC sessions up on this node.\n\
+             # TYPE fcp_siprec_sessions_up gauge\n\
+             fcp_siprec_sessions_up{{{labels}}} {up}\n\
+             # HELP fcp_siprec_sessions_started_total SIPREC sessions a recording server took.\n\
+             # TYPE fcp_siprec_sessions_started_total counter\n\
+             fcp_siprec_sessions_started_total{{{labels}}} {started}\n\
+             # HELP fcp_siprec_sessions_ended_total SIPREC sessions ended, by who ended them.\n\
+             # TYPE fcp_siprec_sessions_ended_total counter\n\
+             fcp_siprec_sessions_ended_total{{{labels}{sep}by=\"node\"}} {by_node}\n\
+             fcp_siprec_sessions_ended_total{{{labels}{sep}by=\"server\"}} {by_server}\n\
+             # HELP fcp_siprec_refusals_total Times a recording server did not take a call.\n\
+             # TYPE fcp_siprec_refusals_total counter\n\
+             fcp_siprec_refusals_total{{{labels}}} {refused}\n\
+             # HELP fcp_siprec_failures_total Calls to be recorded to SIPREC that no server took.\n\
+             # TYPE fcp_siprec_failures_total counter\n\
+             fcp_siprec_failures_total{{{labels}}} {unrecorded}\n\
+             # HELP fcp_siprec_fork_packets_total Packets forked to recording servers, by ended sessions.\n\
+             # TYPE fcp_siprec_fork_packets_total counter\n\
+             fcp_siprec_fork_packets_total{{{labels}}} {packets}\n",
+            up = self.up.load(Relaxed),
+            started = self.started.load(Relaxed),
+            by_node = self.ended_by_node.load(Relaxed),
+            by_server = self.ended_by_server.load(Relaxed),
+            refused = self.refused.load(Relaxed),
+            unrecorded = self.unrecorded.load(Relaxed),
+            packets = self.packets.load(Relaxed),
+        )
+    }
+}
+
 #[cfg(test)]
 fn pick(streams: &[Answered], label: &str, index: usize) -> Option<ForkDestination> {
     pick_stream(streams, label, index).and_then(|s| s.to.clone())

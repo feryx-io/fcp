@@ -362,6 +362,8 @@ async fn metrics_snapshot(State(state): State<Arc<HealthState>>) -> impl IntoRes
     // The sources blocked here, its own and the cluster's
     // (docs/SIGN_IN_SECURITY.md).
     buf.push_str(&fcp_sip::auth_block::prometheus("service=\"sbc\""));
+    // SIPREC sessions, refusals and forked packets (docs/SIPREC.md §4.5).
+    buf.push_str(&fcp_sip::siprec::SiprecCounters::global().prometheus("service=\"sbc\""));
 
     ([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], buf)
 }
