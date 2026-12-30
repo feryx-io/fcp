@@ -786,6 +786,52 @@ pub enum RecordingEvent {
         #[serde(with = "system_time_serde")]
         timestamp: SystemTime,
     },
+
+    /// A recording server took the call (`docs/SIPREC.md` §4.5): its
+    /// session is up and the call's streams are forked to it.
+    SiprecStarted {
+        /// The `siprec_sessions` row.
+        session: String,
+        call_id: CallId,
+        tenant_id: TenantId,
+        server: String,
+        server_uri: String,
+        sip_call_id: String,
+        /// The file recorded beside it, when there is one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        recording_id: Option<String>,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
+    /// No recording server took the call, at its start or after the
+    /// server recording it left. `required`: the call was ended for it.
+    SiprecFailed {
+        call_id: CallId,
+        tenant_id: TenantId,
+        /// Each server tried and why it did not take the call.
+        reason: String,
+        required: bool,
+        /// The call is still recorded to a file.
+        file: bool,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
+    /// A SIPREC session ended: `by` is `node` (the call or its recording
+    /// stopped) or `server` (its BYE).
+    SiprecEnded {
+        session: String,
+        call_id: CallId,
+        tenant_id: TenantId,
+        server: String,
+        by: String,
+        duration_ms: u64,
+        /// Packets forked to the server, both streams.
+        packets: u64,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
 }
 
 /// Flow execution events.
@@ -2830,6 +2876,9 @@ impl PlatformEvent {
         "recording.started",
         "recording.completed",
         "recording.failed",
+        "recording.siprec_started",
+        "recording.siprec_failed",
+        "recording.siprec_ended",
         "flow.started",
         "flow.node_executed",
         "flow.waiting_for_input",
@@ -3041,6 +3090,9 @@ impl PlatformEvent {
                 RecordingEvent::Started { .. } => "recording.started",
                 RecordingEvent::Completed { .. } => "recording.completed",
                 RecordingEvent::Failed { .. } => "recording.failed",
+                RecordingEvent::SiprecStarted { .. } => "recording.siprec_started",
+                RecordingEvent::SiprecFailed { .. } => "recording.siprec_failed",
+                RecordingEvent::SiprecEnded { .. } => "recording.siprec_ended",
             },
             PlatformEvent::Flow(e) => match e {
                 FlowEvent::Started { .. } => "flow.started",
@@ -3456,7 +3508,10 @@ impl PlatformEvent {
             PlatformEvent::Recording(
                 RecordingEvent::Started { tenant_id, .. }
                 | RecordingEvent::Completed { tenant_id, .. }
-                | RecordingEvent::Failed { tenant_id, .. },
+                | RecordingEvent::Failed { tenant_id, .. }
+                | RecordingEvent::SiprecStarted { tenant_id, .. }
+                | RecordingEvent::SiprecFailed { tenant_id, .. }
+                | RecordingEvent::SiprecEnded { tenant_id, .. },
             ) => Some(tenant_id),
             PlatformEvent::Media(_) | PlatformEvent::Ivr(_) | PlatformEvent::Sip(_) => None,
         }
@@ -3670,7 +3725,10 @@ impl RecordingEvent {
         match self {
             RecordingEvent::Started { call_id, .. }
             | RecordingEvent::Completed { call_id, .. }
-            | RecordingEvent::Failed { call_id, .. } => Some(call_id),
+            | RecordingEvent::Failed { call_id, .. }
+            | RecordingEvent::SiprecStarted { call_id, .. }
+            | RecordingEvent::SiprecFailed { call_id, .. }
+            | RecordingEvent::SiprecEnded { call_id, .. } => Some(call_id),
         }
     }
 
@@ -3678,7 +3736,10 @@ impl RecordingEvent {
         match self {
             RecordingEvent::Started { timestamp, .. }
             | RecordingEvent::Completed { timestamp, .. }
-            | RecordingEvent::Failed { timestamp, .. } => *timestamp,
+            | RecordingEvent::Failed { timestamp, .. }
+            | RecordingEvent::SiprecStarted { timestamp, .. }
+            | RecordingEvent::SiprecFailed { timestamp, .. }
+            | RecordingEvent::SiprecEnded { timestamp, .. } => *timestamp,
         }
     }
 }

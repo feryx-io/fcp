@@ -146,6 +146,17 @@ pub trait CallSupervisor: Send + Sync {
         Err("no call manager can push".to_string())
     }
 
+    /// Send the recording server `server_id` OPTIONS now, from a call
+    /// manager that records to SIPREC (`docs/SIPREC.md` §4.5): the node's
+    /// status and body (a `SiprecServerProbe`), or why no node could.
+    async fn test_siprec_server(
+        &self,
+        server_id: &str,
+    ) -> std::result::Result<(u16, serde_json::Value), String> {
+        let _ = server_id;
+        Err("no call manager can test a recording server".to_string())
+    }
+
     /// The tenant's parked calls on every call manager
     /// (`docs/PARKING.md` §4), as each node lists them.
     async fn parked_calls(

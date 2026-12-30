@@ -498,9 +498,17 @@ pub struct CallRecording {
     /// The file's extension (`wav`, `opus`, `mp3`).
     pub format: String,
     pub consent: RecordingConsent,
+    /// Where the recording went: `file`, and `siprec` when a recording
+    /// server was sent it too (its sessions are `siprec_sessions` rows).
+    #[serde(default = "file_only")]
+    pub destinations: Vec<String>,
     pub started_at: SystemTime,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<SystemTime>,
+}
+
+fn file_only() -> Vec<String> {
+    vec!["file".to_string()]
 }
 
 impl CallRecording {
@@ -526,6 +534,7 @@ impl CallRecording {
             path,
             format,
             consent: RecordingConsent::NotRequired,
+            destinations: file_only(),
             started_at: SystemTime::now(),
             ended_at: None,
         }
@@ -648,6 +657,74 @@ pub trait CallRecordingStore: Send + Sync {
         tenant_id: &TenantId,
         before: SystemTime,
     ) -> anyhow::Result<u64>;
+
+    /// Keep a SIPREC session, or a server's refusal (`docs/SIPREC.md` §4.5).
+    async fn create_siprec_session(
+        &self,
+        session: &crate::siprec::SiprecSessionRecord,
+    ) -> anyhow::Result<()> {
+        let _ = session;
+        Ok(())
+    }
+
+    /// SIPREC sessions written or changed after `after` in shipping
+    /// order (`ship_seq`), oldest first, at most `limit` (`docs/SIPREC.md`
+    /// §8, S5).
+    async fn siprec_sessions_after(
+        &self,
+        after: i64,
+        limit: usize,
+    ) -> anyhow::Result<Vec<(i64, crate::siprec::SiprecSessionRecord)>> {
+        let _ = (after, limit);
+        Ok(Vec::new())
+    }
+
+    /// Keep a session a site's link shipped, as the site has it now: a
+    /// session shipped again as it ended replaces the copy.
+    async fn put_siprec_session(
+        &self,
+        session: &crate::siprec::SiprecSessionRecord,
+    ) -> anyhow::Result<()> {
+        self.create_siprec_session(session).await
+    }
+
+    /// Close a SIPREC session still open: how it ended, why, and what it
+    /// was sent.
+    async fn finish_siprec_session(
+        &self,
+        id: &str,
+        ended_at: SystemTime,
+        outcome: crate::siprec::SiprecSessionOutcome,
+        reason: Option<&str>,
+        packets: u64,
+    ) -> anyhow::Result<()> {
+        let _ = (id, ended_at, outcome, reason, packets);
+        Ok(())
+    }
+
+    /// Keep a node's probe of a recording server, over its last; `since`
+    /// is kept while `up` stays as it was.
+    async fn put_siprec_probe(
+        &self,
+        probe: &crate::siprec::SiprecServerProbe,
+    ) -> anyhow::Result<()> {
+        let _ = probe;
+        Ok(())
+    }
+
+    /// Every node's last probe of every recording server.
+    async fn list_siprec_probes(&self) -> anyhow::Result<Vec<crate::siprec::SiprecServerProbe>> {
+        Ok(Vec::new())
+    }
+
+    /// SIPREC sessions, newest first.
+    async fn list_siprec_sessions(
+        &self,
+        filter: &crate::siprec::SiprecSessionFilter,
+    ) -> anyhow::Result<Vec<crate::siprec::SiprecSessionRecord>> {
+        let _ = filter;
+        Ok(Vec::new())
+    }
 }
 
 #[cfg(test)]

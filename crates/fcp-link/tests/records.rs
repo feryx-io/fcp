@@ -98,12 +98,35 @@ async fn what_a_site_writes_reaches_the_cloud_and_its_files_are_reached_through_
         path: call_file.to_string_lossy().to_string(),
         format: "wav".to_string(),
         consent: RecordingConsent::default(),
+        destinations: vec!["file".to_string()],
         started_at: SystemTime::now(),
         ended_at: Some(SystemTime::now()),
     };
     use fcp_core::recording::{CallRecordingStore, RecordingStore};
     site_recordings
         .create_call_recording(&call_recording)
+        .await
+        .unwrap();
+    // …and where it went: a SIPREC session, started and then ended, so
+    // the link ships it twice and the cloud keeps the ended copy
+    // (docs/SIPREC.md §8, S5).
+    let server: fcp_core::siprec::RecordingServer =
+        serde_json::from_value(serde_json::json!({"name": "hq-rec", "uri": "sip:rec@hq.example", "enabled": true, "priority": 1}))
+            .unwrap();
+    let mut session = fcp_core::siprec::SiprecSessionRecord::new(tenant_id, "call-1", &server);
+    session.recording_id = Some(call_recording.id);
+    site_recordings
+        .create_siprec_session(&session)
+        .await
+        .unwrap();
+    site_recordings
+        .finish_siprec_session(
+            &session.id,
+            SystemTime::now(),
+            fcp_core::siprec::SiprecSessionOutcome::Ended,
+            None,
+            120,
+        )
         .await
         .unwrap();
     let conf_file = files_dir.path().join("room-100.wav");
@@ -213,7 +236,22 @@ async fn what_a_site_writes_reaches_the_cloud_and_its_files_are_reached_through_
                 .await
                 .unwrap();
             let vm = cloud_store.get_message("vm-1").await.unwrap();
-            call.is_some_and(|r| r.site_id == Some(site_id))
+            let sessions = cloud_recordings
+                .list_siprec_sessions(&fcp_core::siprec::SiprecSessionFilter {
+                    call_id: Some("call-1".into()),
+                    limit: 10,
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            let session_shipped = sessions.iter().any(|r| {
+                r.id == session.id
+                    && r.site_id == Some(site_id)
+                    && r.outcome == fcp_core::siprec::SiprecSessionOutcome::Ended
+                    && r.packets == 120
+            });
+            session_shipped
+                && call.is_some_and(|r| r.site_id == Some(site_id))
                 && conf.is_some_and(|r| r.site_id == Some(site_id))
                 && vm.is_some_and(|m| m.site_id == Some(site_id))
         },

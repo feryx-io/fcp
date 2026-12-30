@@ -6,6 +6,7 @@
 //!
 //! The types were `fcp_sbc_core::siprec`'s, which re-exports them.
 
+use crate::TenantId;
 use serde::{Deserialize, Serialize};
 use std::time::SystemTime;
 
@@ -35,6 +36,37 @@ pub struct RecordingServer {
     /// server reached over TLS they are SRTP either way.
     #[serde(default)]
     pub srtp: SiprecSrtp,
+
+    /// A platform server offered to tenants: their calls may be recorded
+    /// to it, after their own servers (`docs/SIPREC.md` §7, Q4). Off, only
+    /// the SBC's policy records to it. Meaningless on a tenant's own server.
+    #[serde(default)]
+    pub offered: bool,
+
+    /// The digest account the server challenges for (§2.3), its password
+    /// sealed at rest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<SiprecAuth>,
+}
+
+/// A recording server's digest account.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SiprecAuth {
+    pub username: String,
+    /// Written, never shown. `None` once read from a store that keeps it
+    /// apart, until opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+}
+
+impl std::fmt::Debug for SiprecAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SiprecAuth")
+            .field("username", &self.username)
+            .field("password", &self.password.as_ref().map(|_| "<sealed>"))
+            .finish()
+    }
 }
 
 /// SRTP to a recording server (`docs/SIPREC.md` §2.2, Q6).
@@ -123,6 +155,18 @@ impl RecordingServer {
                 "{context}: uri must start with \"sip:\" or \"sips:\""
             ));
         }
+        if let Some(auth) = &self.auth {
+            if auth.username.trim().is_empty() {
+                return Err(format!(
+                    "{context}: the account's username must not be empty"
+                ));
+            }
+            if crlf(&auth.username) || auth.password.as_deref().is_some_and(crlf) {
+                return Err(format!(
+                    "{context}: the account must not contain CR/LF characters"
+                ));
+            }
+        }
         if self.srtp == SiprecSrtp::Required && !uri_is_tls(&self.uri) {
             return Err(format!(
                 "{context}: srtp = required needs a server reached over TLS \
@@ -194,11 +238,145 @@ impl SiprecEntry {
     }
 }
 
+/// How one SIPREC session with one server went (`docs/SIPREC.md` §4.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SiprecSessionOutcome {
+    /// Up: the server is being sent the call.
+    #[default]
+    Recording,
+    /// Ended by the node: the call ended, or its recording was stopped.
+    Ended,
+    /// Ended by the server's BYE.
+    ServerEnded,
+    /// The server did not take the call.
+    Failed,
+}
+
+impl SiprecSessionOutcome {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Recording => "recording",
+            Self::Ended => "ended",
+            Self::ServerEnded => "server_ended",
+            Self::Failed => "failed",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "recording" => Some(Self::Recording),
+            "ended" => Some(Self::Ended),
+            "server_ended" => Some(Self::ServerEnded),
+            "failed" => Some(Self::Failed),
+            _ => None,
+        }
+    }
+}
+
+/// One SIPREC session of a call's recording, or one server's refusal of
+/// it: a row per server tried (`siprec_sessions`). Its id is `srs-<uuid>`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SiprecSessionRecord {
+    pub id: String,
+    pub tenant_id: TenantId,
+    /// The call, as its record names it (`call-…`).
+    pub call_id: String,
+    /// The file recorded beside it, when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording_id: Option<crate::RecordingId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
+    pub server_name: String,
+    pub server_uri: String,
+    /// The recording dialog's Call-ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sip_call_id: Option<String>,
+    /// The RFC 7865 session id the metadata gave the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    pub outcome: SiprecSessionOutcome,
+    /// Why it failed or ended, when not by the call's end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub started_at: SystemTime,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<SystemTime>,
+    /// Packets forked to the server, both streams, counted at the end.
+    #[serde(default)]
+    pub packets: u64,
+    /// The site the call was recorded at, on a row its link shipped up
+    /// (`docs/SIPREC.md` §8, S5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site_id: Option<crate::SiteId>,
+}
+
+impl SiprecSessionRecord {
+    /// A session (or an attempt) beginning now with `server`.
+    pub fn new(tenant_id: TenantId, call_id: impl Into<String>, server: &RecordingServer) -> Self {
+        Self {
+            id: format!("srs-{}", uuid::Uuid::new_v4()),
+            tenant_id,
+            call_id: call_id.into(),
+            recording_id: None,
+            node_id: None,
+            server_name: server.name.clone(),
+            server_uri: server.uri.clone(),
+            sip_call_id: None,
+            session_id: None,
+            outcome: SiprecSessionOutcome::Recording,
+            reason: None,
+            started_at: SystemTime::now(),
+            ended_at: None,
+            packets: 0,
+            site_id: None,
+        }
+    }
+}
+
+/// What one node's OPTIONS to a recording server last found
+/// (`docs/SIPREC.md` §4.2): sent once a minute by every node that records
+/// to SIPREC, and on a test.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SiprecServerProbe {
+    pub node_id: String,
+    pub server_uri: String,
+    /// It answered, with any status.
+    pub up: bool,
+    /// The status it answered with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency_ms: Option<u64>,
+    /// Why it is down.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub checked_at: SystemTime,
+    /// When it last went up or down, as this node saw it.
+    pub since: SystemTime,
+}
+
+/// Which SIPREC sessions to list, newest first.
+#[derive(Debug, Clone, Default)]
+pub struct SiprecSessionFilter {
+    /// One tenant's; every tenant's when `None` (a platform administrator).
+    pub tenant_id: Option<TenantId>,
+    pub call_id: Option<String>,
+    pub server_uri: Option<String>,
+    pub outcome: Option<SiprecSessionOutcome>,
+    pub limit: usize,
+    pub offset: usize,
+}
+
 /// A row of the `siprec` table: a server or a rule, and its id and times.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredSiprec {
     /// `srec-<uuid>`.
     pub id: String,
+    /// A tenant's own server (`docs/SIPREC.md` §2.3); `None`, the
+    /// platform's. Rules are always the platform's.
+    #[serde(default)]
+    pub tenant_id: Option<crate::TenantId>,
     pub entry: SiprecEntry,
     pub created_at: SystemTime,
     pub updated_at: SystemTime,
@@ -209,6 +387,7 @@ impl StoredSiprec {
         let now = SystemTime::now();
         Self {
             id: format!("srec-{}", uuid::Uuid::new_v4()),
+            tenant_id: None,
             entry,
             created_at: now,
             updated_at: now,
@@ -234,6 +413,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_server_s_account_is_checked_and_its_password_never_printed() {
+        let mut server = RecordingServer {
+            name: "rec".into(),
+            uri: "sip:rec@example.com".into(),
+            enabled: true,
+            priority: 1,
+            required: false,
+            srtp: Default::default(),
+            offered: false,
+            auth: Some(SiprecAuth {
+                username: "fcp".into(),
+                password: Some("s3cret".into()),
+            }),
+        };
+        assert!(server.validate("s").is_ok());
+        assert!(!format!("{server:?}").contains("s3cret"));
+        // A row written before accounts and offers reads as neither.
+        let old: RecordingServer = serde_json::from_value(serde_json::json!({
+            "name": "rec", "uri": "sip:rec@example.com", "enabled": true, "priority": 1
+        }))
+        .unwrap();
+        assert!(!old.offered && old.auth.is_none());
+        server.auth = Some(SiprecAuth {
+            username: " ".into(),
+            password: Some("x".into()),
+        });
+        assert!(server.validate("s").is_err());
+        server.auth = Some(SiprecAuth {
+            username: "fcp".into(),
+            password: Some("x\r\nVia: evil".into()),
+        });
+        assert!(server.validate("s").is_err());
+    }
+
+    #[test]
     fn entries_are_checked_and_split() {
         let server = RecordingServer {
             name: "rec".into(),
@@ -242,6 +456,8 @@ mod tests {
             priority: 1,
             required: false,
             srtp: Default::default(),
+            offered: false,
+            auth: None,
         };
         assert!(server.validate("s").is_ok());
         // A row written before `required` existed reads as fail open.

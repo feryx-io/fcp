@@ -26,6 +26,9 @@ pub struct ShipCursors {
     pub call_recordings: i64,
     #[serde(default)]
     pub conference_recordings: i64,
+    /// The site's SIPREC sessions (`docs/SIPREC.md` §8, S5).
+    #[serde(default)]
+    pub siprec_sessions: i64,
     #[serde(default)]
     pub voicemail_mailboxes: i64,
     #[serde(default)]
@@ -271,6 +274,18 @@ impl Shipper {
                 next.call_recordings = seq;
                 if row.tenant_id == self.tenant {
                     batch.puts.push(record("call_recordings", &row.id, &row)?);
+                }
+            }
+            // Where each call's recording went: a session is shipped as
+            // it starts and again as it ends (`docs/SIPREC.md` §8, S5).
+            for (seq, row) in store
+                .siprec_sessions_after(cursors.siprec_sessions, self.batch)
+                .await
+                .context("reading the site's SIPREC sessions")?
+            {
+                next.siprec_sessions = seq;
+                if row.tenant_id == self.tenant {
+                    batch.puts.push(record("siprec_sessions", &row.id, &row)?);
                 }
             }
         }

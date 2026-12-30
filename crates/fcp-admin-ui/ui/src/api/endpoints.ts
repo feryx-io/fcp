@@ -13,7 +13,7 @@ import type {
   HuntGroup, HuntGroupRequest, PickupGroup, PickupGroupRequest,
   AccountCodePolicy, AccountCodePolicyRequest, ClientMatterCode, ClientMatterCodeRequest,
   AuthorizationCode, AuthorizationCodeRequest, HeaderRule, HeaderRuleRequest, PushApp, PushAppRequest, PlatformSpeechProvider, PlatformSpeechProviderRequest,
-  SiprecServer, SiprecServerRequest, SiprecRule, SiprecRuleRequest,
+  SiprecServer, SiprecServerRequest, SiprecRule, SiprecRuleRequest, SiprecProbe, SiprecSession,
   PlatformWebhook, PlatformWebhookRequest, PlatformLcrRoute, PlatformLcrRouteRequest,
   Brand, BrandAsset, BrandRequest,
   DiscoverResponse,
@@ -756,6 +756,11 @@ export const siprec = {
     update: (id: string, data: SiprecServerRequest) =>
       apiClient.put<SiprecServer>(`/system/siprec/servers/${encodeURIComponent(id)}`, data),
     delete: (id: string) => apiClient.delete<void>(`/system/siprec/servers/${encodeURIComponent(id)}`),
+    test: (id: string) => apiClient.post<SiprecProbe>(`/system/siprec/servers/${encodeURIComponent(id)}/test`, {}),
+  },
+  sessions: {
+    list: (q: SiprecSessionQuery = {}) =>
+      apiClient.getPage<SiprecSession>(`/system/siprec/sessions${sessionQuery(q)}`).then((p) => p.data),
   },
   rules: {
     list: () => apiClient.getAll<SiprecRule>('/system/siprec/rules'),
@@ -764,6 +769,33 @@ export const siprec = {
       apiClient.put<SiprecRule>(`/system/siprec/rules/${encodeURIComponent(id)}`, data),
     delete: (id: string) => apiClient.delete<void>(`/system/siprec/rules/${encodeURIComponent(id)}`),
   },
+}
+
+// A tenant's own recording servers and its calls' sessions (docs/SIPREC.md §2.3, §4.5).
+export const tenantSiprec = {
+  servers: {
+    list: () => apiClient.getAll<SiprecServer>('/siprec/servers'),
+    create: (data: SiprecServerRequest) => apiClient.post<SiprecServer>('/siprec/servers', data),
+    update: (id: string, data: SiprecServerRequest) =>
+      apiClient.put<SiprecServer>(`/siprec/servers/${encodeURIComponent(id)}`, data),
+    delete: (id: string) => apiClient.delete<void>(`/siprec/servers/${encodeURIComponent(id)}`),
+    test: (id: string) => apiClient.post<SiprecProbe>(`/siprec/servers/${encodeURIComponent(id)}/test`, {}),
+  },
+  sessions: {
+    list: (q: SiprecSessionQuery = {}) =>
+      apiClient.getPage<SiprecSession>(`/siprec/sessions${sessionQuery(q)}`).then((p) => p.data),
+  },
+}
+
+type SiprecSessionQuery = { limit?: number; outcome?: string; call_id?: string }
+
+function sessionQuery(q: SiprecSessionQuery): string {
+  const params = new URLSearchParams()
+  if (q.limit) params.set('limit', String(q.limit))
+  if (q.outcome) params.set('outcome', q.outcome)
+  if (q.call_id) params.set('call_id', q.call_id)
+  const s = params.toString()
+  return s ? `?${s}` : ''
 }
 
 // The platform's webhooks, for every call manager (C9f1).

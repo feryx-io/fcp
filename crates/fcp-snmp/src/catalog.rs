@@ -443,6 +443,7 @@ pub const TRAPS: &[Trap] = &[
     clear("fcpSpeechCapCleared", Svc, 12, &["fcpSpeechCapNear", "fcpSpeechCapReached"], "thresholdCrossed", E, &[], "Speech usage is under the cap again: a new month or a higher cap."),
     note("fcpEmailFailed", Svc, 13, Minor, E, &["fcpReason"], "An email could not be delivered through all its retries."),
     note("fcpPushFailed", Svc, 14, Minor, E, &["fcpReason"], "A push to a phone app failed."),
+    note("fcpSiprecFailed", Svc, 15, Minor, E, &["fcpCallId", "fcpReason"], "No SIPREC recording server took a call, at its start or after the server recording it left."),
 ];
 
 const NONE: &[&str] = &[];
@@ -479,6 +480,9 @@ pub const EVENTS: &[(&str, EventTrap)] = &[
     ("recording.started", Generic { omit: NONE }),
     ("recording.completed", Generic { omit: NONE }),
     ("recording.failed", T("fcpRecordingFailed")),
+    ("recording.siprec_started", Generic { omit: NONE }),
+    ("recording.siprec_failed", T("fcpSiprecFailed")),
+    ("recording.siprec_ended", Generic { omit: NONE }),
     ("flow.started", Generic { omit: NONE }),
     ("flow.node_executed", Generic { omit: NONE }),
     ("flow.waiting_for_input", Generic { omit: NONE }),

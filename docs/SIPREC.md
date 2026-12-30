@@ -1,10 +1,9 @@
 # SIPREC: calls recorded to a recording server
 
 Designed 2026-12-29. The questions (§7) were agreed the same day on
-every recommendation; there is no real SRS to test against (Q9). S0–S4
-are built (§9): forge-media v2026.12.29, then FCP v0.25.903–911, proved
-against the stand-in SRS. S5, a site's sessions shipped to the cloud, is
-under way.
+every recommendation; there is no real SRS to test against (Q9). S0–S5
+are built (§9): forge-media v2026.12.29, then FCP v0.25.903–913, proved
+against the stand-in SRS.
 
 SIPREC (RFC 7866, with RFC 7865 metadata) is how a session border
 controller or a PBX hands a call's media to a recording server (an SRS:
@@ -277,5 +276,6 @@ Each with a recommendation; all agreed on it 2026-12-29.
 | S2b | FCP #679, v0.25.906 | hold and resume as re-INVITEs (`inactive`, the forks paused), transfers as partial metadata, SRTP over TLS, `srtp = required` |
 | S3 | FCP #680, v0.25.907 | the SBC's `SiprecRecorder` (policy and rules) handing its picked calls to the shared `CallRecorder` with the SBC's server list; the old port-0 INVITE removed |
 | S4a | FCP #681, v0.25.908–909 | a tenant's own servers (`/api/v1/siprec/servers`, migration 208), a platform server `offered` to tenants, a digest account per server (password sealed, never returned); a tenant's servers first, then the offered ones |
-| S4b | FCP, v0.25.910 | `siprec_sessions` (migration 209: a row per server tried, outcome, reason, packets) and `call_recordings.destinations`; `recording.siprec_started`/`_failed`/`_ended` (SNMP `fcpSiprecFailed`); `fcp_siprec_*` metrics on the call manager and SBC; `/siprec/sessions` and `/system/siprec/sessions` |
-| S4c | FCP, v0.25.911 | each node's probes kept (migration 210) and shown per server, a test by OPTIONS through a call manager, the SIPREC page's state, Test, `offered`, account and recent sessions, and a tenant's own page at `/admin/recording-servers` |
+| S4b | FCP #682, v0.25.910 | `siprec_sessions` (migration 209: a row per server tried, outcome, reason, packets) and `call_recordings.destinations`; `recording.siprec_started`/`_failed`/`_ended` (SNMP `fcpSiprecFailed`); `fcp_siprec_*` metrics on the call manager and SBC; `/siprec/sessions` and `/system/siprec/sessions` |
+| S4c | FCP #683, v0.25.911 | each node's probes kept (migration 210) and shown per server, a test by OPTIONS through a call manager, the SIPREC page's state, Test, `offered`, account and recent sessions, and a tenant's own page at `/admin/recording-servers` |
+| S5 | FCP #684, v0.25.913 | `siprec_sessions` shipped up a site's link (migration 211: `ship_seq` and `site_id`), the cloud keeping each row under its site, `site_id` on the API and the SIPREC page |

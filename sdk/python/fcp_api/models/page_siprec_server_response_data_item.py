@@ -9,9 +9,12 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 from ..models.siprec_srtp import SiprecSrtp
+from ..types import UNSET, Unset
 from typing import cast
 import datetime
 
+if TYPE_CHECKING:
+  from ..models.siprec_probe_response import SiprecProbeResponse
 
 
 
@@ -33,8 +36,14 @@ class PageSiprecServerResponseDataItem:
             priority (int): Lower is tried first.
             required (bool): A call recorded to SIPREC ends when no server takes it.
             srtp (SiprecSrtp): SRTP to a recording server (`docs/SIPREC.md` §2.2, Q6).
+            offered (bool): A platform server tenants' calls may be recorded to, after their own
+                servers. Always false on a tenant's server.
+            has_password (bool): A password is kept (it is never returned).
+            probes (list[SiprecProbeResponse]): What each node's OPTIONS to it last found (`docs/SIPREC.md` §4.5),
+                on a list.
             created_at (datetime.datetime):
             updated_at (datetime.datetime):
+            username (None | str | Unset): The digest account's username, when the server challenges.
      """
 
     id: str
@@ -44,8 +53,12 @@ class PageSiprecServerResponseDataItem:
     priority: int
     required: bool
     srtp: SiprecSrtp
+    offered: bool
+    has_password: bool
+    probes: list[SiprecProbeResponse]
     created_at: datetime.datetime
     updated_at: datetime.datetime
+    username: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -53,6 +66,7 @@ class PageSiprecServerResponseDataItem:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.siprec_probe_response import SiprecProbeResponse # noqa: PLC0415
         id = self.id
 
         name = self.name
@@ -67,9 +81,26 @@ class PageSiprecServerResponseDataItem:
 
         srtp = self.srtp.value
 
+        offered = self.offered
+
+        has_password = self.has_password
+
+        probes = []
+        for probes_item_data in self.probes:
+            probes_item = probes_item_data.to_dict()
+            probes.append(probes_item)
+
+
+
         created_at = self.created_at.isoformat()
 
         updated_at = self.updated_at.isoformat()
+
+        username: None | str | Unset
+        if isinstance(self.username, Unset):
+            username = UNSET
+        else:
+            username = self.username
 
 
         field_dict: dict[str, Any] = {}
@@ -82,9 +113,14 @@ class PageSiprecServerResponseDataItem:
             "priority": priority,
             "required": required,
             "srtp": srtp,
+            "offered": offered,
+            "has_password": has_password,
+            "probes": probes,
             "created_at": created_at,
             "updated_at": updated_at,
         })
+        if username is not UNSET:
+            field_dict["username"] = username
 
         return field_dict
 
@@ -92,6 +128,7 @@ class PageSiprecServerResponseDataItem:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.siprec_probe_response import SiprecProbeResponse # noqa: PLC0415
         d = dict(src_dict)
         id = d.pop("id")
 
@@ -110,6 +147,20 @@ class PageSiprecServerResponseDataItem:
 
 
 
+        offered = d.pop("offered")
+
+        has_password = d.pop("has_password")
+
+        probes = []
+        _probes = d.pop("probes")
+        for probes_item_data in (_probes):
+            probes_item = SiprecProbeResponse.from_dict(probes_item_data)
+
+
+
+            probes.append(probes_item)
+
+
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
 
@@ -120,6 +171,16 @@ class PageSiprecServerResponseDataItem:
 
 
 
+        def _parse_username(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        username = _parse_username(d.pop("username", UNSET))
+
+
         page_siprec_server_response_data_item = cls(
             id=id,
             name=name,
@@ -128,8 +189,12 @@ class PageSiprecServerResponseDataItem:
             priority=priority,
             required=required,
             srtp=srtp,
+            offered=offered,
+            has_password=has_password,
+            probes=probes,
             created_at=created_at,
             updated_at=updated_at,
+            username=username,
         )
 
 

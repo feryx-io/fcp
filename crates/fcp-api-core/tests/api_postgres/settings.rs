@@ -2057,6 +2057,148 @@ async fn siprec_servers_and_rules_are_the_platforms_and_move_once() {
     app.finish().await;
 }
 
+/// A tenant keeps its own recording servers (`docs/SIPREC.md` §2.3): its
+/// own and no one else's, the platform's apart, a digest password written
+/// and never read back, and a platform server offered only by the
+/// platform.
+#[tokio::test]
+async fn a_tenant_keeps_its_own_recording_servers() {
+    use fcp_core::storage::TrunkStore;
+    let app = require_app!();
+    let mine = "/api/v1/siprec/servers";
+    let b = app.tenant_b.to_string();
+    let as_b = [(AUTH_HEADER, BEARER), ("x-fcp-tenant-id", b.as_str())];
+
+    let made = app
+        .admin(
+            Method::POST,
+            mine,
+            Some(json!({
+                "name": "ours", "uri": "sip:rec@ours.example.com", "priority": 2,
+                "username": "fcp", "password": "s3cret"
+            })),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    assert_eq!(made.json["username"], "fcp");
+    assert_eq!(made.json["has_password"], true);
+    assert_eq!(made.json["offered"], false);
+    assert!(!made.text.contains("s3cret"), "{}", made.text);
+    let id = made.json["id"].as_str().unwrap().to_string();
+    let path = format!("{mine}/{id}");
+
+    // Refused: offered by a tenant, an account without a password, a name
+    // the tenant has.
+    for (body, code) in [
+        (
+            json!({"name": "o", "uri": "sip:x@y", "offered": true}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"name": "o", "uri": "sip:x@y", "username": "u"}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"name": "ours", "uri": "sip:x@y"}),
+            StatusCode::CONFLICT,
+        ),
+    ] {
+        let res = app.admin(Method::POST, mine, Some(body.clone())).await;
+        assert_eq!(res.status, code, "{body}: {}", res.text);
+    }
+
+    // A PUT without the password keeps it; an empty one with the account
+    // is refused; dropping the account drops it.
+    let kept = app
+        .admin(
+            Method::PUT,
+            &path,
+            Some(json!({"name": "ours", "uri": "sips:rec@ours.example.com", "username": "fcp"})),
+        )
+        .await;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.text);
+    assert_eq!(kept.json["has_password"], true, "{}", kept.text);
+    let stored = app.storage.get_siprec(&id).await.unwrap().unwrap();
+    let fcp_core::siprec::SiprecEntry::Server(server) = &stored.entry else {
+        panic!("a server")
+    };
+    assert_eq!(
+        server.auth.as_ref().and_then(|a| a.password.as_deref()),
+        Some("s3cret"),
+        "the password opened from where it is sealed"
+    );
+    assert_eq!(stored.tenant_id, Some(app.tenant_a));
+    let emptied = app
+        .admin(
+            Method::PUT,
+            &path,
+            Some(json!({"name": "ours", "uri": "sip:x@y", "username": "fcp", "password": ""})),
+        )
+        .await;
+    assert_eq!(emptied.status, StatusCode::BAD_REQUEST, "{}", emptied.text);
+
+    // Another tenant neither sees nor touches it, and may use the name.
+    let theirs = app.send(Method::GET, &path, &as_b, None).await;
+    assert_eq!(theirs.status, StatusCode::NOT_FOUND, "{}", theirs.text);
+    let gone = app.send(Method::DELETE, &path, &as_b, None).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND, "{}", gone.text);
+    let listed = app.send(Method::GET, mine, &as_b, None).await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    assert_eq!(
+        listed.json.as_array().map(Vec::len),
+        Some(0),
+        "{}",
+        listed.text
+    );
+    let same_name = app
+        .send(
+            Method::POST,
+            mine,
+            &as_b,
+            Some(json!({"name": "ours", "uri": "sip:rec@b.example.com"})),
+        )
+        .await;
+    assert_eq!(same_name.status, StatusCode::CREATED, "{}", same_name.text);
+
+    // The platform's routes are the platform's: a tenant's server is not
+    // there, and a platform server is offered when the platform says so.
+    let platform = "/api/v1/system/siprec/servers";
+    let not_there = app
+        .admin(Method::GET, &format!("{platform}/{id}"), None)
+        .await;
+    assert_eq!(
+        not_there.status,
+        StatusCode::NOT_FOUND,
+        "{}",
+        not_there.text
+    );
+    let listed = app.admin(Method::GET, platform, None).await;
+    assert!(!listed.text.contains(&id), "{}", listed.text);
+    let offered = app
+        .admin(
+            Method::POST,
+            platform,
+            Some(json!({"name": "shared", "uri": "sip:rec@platform.example.com", "offered": true})),
+        )
+        .await;
+    assert_eq!(offered.status, StatusCode::CREATED, "{}", offered.text);
+    assert_eq!(offered.json["offered"], true);
+    let listed = app.admin(Method::GET, mine, None).await;
+    assert_eq!(
+        listed.json.as_array().map(Vec::len),
+        Some(1),
+        "the tenant's list is its own: {}",
+        listed.text
+    );
+    let all = app.storage.list_tenant_siprec(None).await.unwrap();
+    assert_eq!(all.len(), 2, "both tenants'");
+
+    // Deleted by its tenant.
+    let deleted = app.admin(Method::DELETE, &path, None).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.text);
+    app.finish().await;
+}
+
 #[tokio::test]
 async fn push_apps_are_the_platforms_their_keys_never_shown_and_move_once() {
     use fcp_api_core::v1::content_import::move_node_content;
@@ -3295,4 +3437,166 @@ async fn keys_promoted_after_a_nodes_import_are_taken_from_its_file_once() {
         taken[0].view
     );
     app.finish().await;
+}
+
+/// A call's SIPREC sessions are listed for its tenant, and for a platform
+/// administrator across tenants (`docs/SIPREC.md` §4.5).
+#[tokio::test]
+async fn siprec_sessions_are_listed_by_tenant() {
+    use fcp_core::siprec::{RecordingServer, SiprecSessionOutcome, SiprecSessionRecord};
+    let app = require_app!();
+    use fcp_core::recording::CallRecordingStore;
+    let store =
+        fcp_storage_postgres::recording::PostgresRecordingStore::new(app.storage.pool().clone());
+    let server = RecordingServer {
+        name: "rec".into(),
+        uri: "sip:rec@srs.example".into(),
+        enabled: true,
+        priority: 1,
+        required: false,
+        srtp: Default::default(),
+        offered: false,
+        auth: None,
+    };
+    let mut ours = SiprecSessionRecord::new(app.tenant_a, "call-a", &server);
+    ours.outcome = SiprecSessionOutcome::Failed;
+    ours.reason = Some("the recording server refused: 503".into());
+    ours.ended_at = Some(ours.started_at);
+    let theirs = SiprecSessionRecord::new(app.tenant_b, "call-b", &server);
+    store.create_siprec_session(&ours).await.unwrap();
+    store.create_siprec_session(&theirs).await.unwrap();
+
+    let a = app
+        .admin(Method::GET, "/api/v1/siprec/sessions", None)
+        .await;
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+    let rows = a.json.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{}", a.text);
+    assert_eq!(rows[0]["id"], ours.id.as_str());
+    assert_eq!(rows[0]["outcome"], "failed");
+    assert_eq!(rows[0]["call_id"], "call-a");
+
+    let b = app.tenant_b.to_string();
+    let as_b = [(AUTH_HEADER, BEARER), ("x-fcp-tenant-id", b.as_str())];
+    let theirs_listed = app
+        .send(
+            Method::GET,
+            "/api/v1/siprec/sessions?outcome=recording",
+            &as_b,
+            None,
+        )
+        .await;
+    assert_eq!(
+        theirs_listed.status,
+        StatusCode::OK,
+        "{}",
+        theirs_listed.text
+    );
+    let rows = theirs_listed.json.as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], theirs.id.as_str());
+
+    let bad = app
+        .admin(Method::GET, "/api/v1/siprec/sessions?outcome=lost", None)
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{}", bad.text);
+
+    let all = app
+        .admin(Method::GET, "/api/v1/system/siprec/sessions?limit=1", None)
+        .await;
+    assert_eq!(all.status, StatusCode::OK, "{}", all.text);
+    assert_eq!(all.json.as_array().unwrap().len(), 1);
+    assert!(all.body["next_cursor"].is_string(), "{}", all.text);
+    let one = app
+        .admin(
+            Method::GET,
+            &format!("/api/v1/system/siprec/sessions?tenant_id={}", app.tenant_b),
+            None,
+        )
+        .await;
+    assert_eq!(one.json.as_array().unwrap().len(), 1, "{}", one.text);
+    assert_eq!(one.json[0]["id"], theirs.id.as_str());
+}
+
+/// Each recording server's list entry carries every node's last probe of
+/// it, stale after three minutes; a test with no call manager to ask is
+/// 503, and a tenant tests only its own (`docs/SIPREC.md` §4.5).
+#[tokio::test]
+async fn recording_servers_show_their_probes_and_are_tested_through_a_node() {
+    use fcp_core::recording::CallRecordingStore;
+    use fcp_core::siprec::SiprecServerProbe;
+    use std::time::{Duration, SystemTime};
+    let app = require_app!();
+    let made = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/siprec/servers",
+            Some(json!({"name": "rec", "uri": "sip:rec@probe.example"})),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    let id = made.json["id"].as_str().unwrap().to_string();
+    let store =
+        fcp_storage_postgres::recording::PostgresRecordingStore::new(app.storage.pool().clone());
+    let now = SystemTime::now();
+    for (node, up, at) in [
+        ("cm-1", true, now),
+        ("cm-2", false, now - Duration::from_secs(600)),
+    ] {
+        store
+            .put_siprec_probe(&SiprecServerProbe {
+                node_id: node.into(),
+                server_uri: "sip:rec@probe.example".into(),
+                up,
+                status: up.then_some(200),
+                latency_ms: up.then_some(12),
+                error: (!up).then(|| "no answer to OPTIONS".into()),
+                checked_at: at,
+                since: at,
+            })
+            .await
+            .unwrap();
+    }
+    let list = app
+        .admin(Method::GET, "/api/v1/system/siprec/servers", None)
+        .await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.text);
+    let server = list
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == id.as_str())
+        .unwrap()
+        .clone();
+    let probes = server["probes"].as_array().unwrap();
+    assert_eq!(probes.len(), 2, "{server}");
+    assert_eq!(probes[0]["node_id"], "cm-1");
+    assert_eq!(probes[0]["up"], true);
+    assert_eq!(probes[0]["stale"], false);
+    assert_eq!(probes[1]["stale"], true, "{server}");
+
+    // The API here has no call manager to ask.
+    let test = app
+        .admin(
+            Method::POST,
+            &format!("/api/v1/system/siprec/servers/{id}/test"),
+            None,
+        )
+        .await;
+    assert_eq!(
+        test.status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "{}",
+        test.text
+    );
+    // The platform's server is not the tenant's to test.
+    let theirs = app
+        .admin(
+            Method::POST,
+            &format!("/api/v1/siprec/servers/{id}/test"),
+            None,
+        )
+        .await;
+    assert_eq!(theirs.status, StatusCode::NOT_FOUND, "{}", theirs.text);
 }

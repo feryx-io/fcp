@@ -4,6 +4,11 @@
 //! calls its own `[core.siprec] policy` selects (`All`, or `Selective` by
 //! these rules). A platform administrator's: each SBC reads them again on
 //! the change's announcement and on a backstop.
+//!
+//! A tenant's own recording servers (`docs/SIPREC.md` §2.3) at
+//! `/api/v1/siprec/servers`: its calls are recorded to them first, then to
+//! the platform's servers `offered` to tenants. A server's digest password
+//! is written, never read back.
 
 use crate::auth::AuthIdentity;
 use crate::error::ApiError;
@@ -85,29 +90,50 @@ async fn announce(state: &ApiState, id: &str) {
         .await;
 }
 
-/// The row `id`, if it is of `kind`.
-async fn by_id(
+/// The row `id`, if it is of `kind` and `owner`'s (`None`, the
+/// platform's).
+async fn by_id_of(
     storage: &fcp_core::DynStorage,
     id: &str,
     kind: &str,
+    owner: Option<&TenantId>,
 ) -> Result<StoredSiprec, ApiError> {
     storage
         .get_siprec(id)
         .await
         .map_err(internal)?
-        .filter(|s| s.entry.kind() == kind)
+        .filter(|s| s.entry.kind() == kind && s.tenant_id.as_ref() == owner)
         .ok_or_else(|| ApiError::NotFound(format!("SIPREC {kind} {id} not found")))
 }
 
-/// Check `stored` and keep it, refusing a name another of its kind has
-/// (409).
+/// The platform's row `id`, if it is of `kind`.
+async fn by_id(
+    storage: &fcp_core::DynStorage,
+    id: &str,
+    kind: &str,
+) -> Result<StoredSiprec, ApiError> {
+    by_id_of(storage, id, kind, None).await
+}
+
+/// The rows of an owner: the platform's, or a tenant's.
+async fn rows_of(
+    storage: &fcp_core::DynStorage,
+    owner: Option<&TenantId>,
+) -> Result<Vec<StoredSiprec>, ApiError> {
+    match owner {
+        None => storage.list_siprec().await,
+        Some(tenant) => storage.list_tenant_siprec(Some(tenant)).await,
+    }
+    .map_err(internal)
+}
+
+/// Check `stored` and keep it, refusing a name another of its kind and
+/// owner has (409).
 async fn save(storage: &fcp_core::DynStorage, stored: &StoredSiprec) -> Result<(), ApiError> {
     check(&stored.entry, &format!("SIPREC {}", stored.entry.kind()))
         .map_err(ApiError::BadRequest)?;
-    let taken = storage
-        .list_siprec()
-        .await
-        .map_err(internal)?
+    let taken = rows_of(storage, stored.tenant_id.as_ref())
+        .await?
         .into_iter()
         .any(|r| {
             r.id != stored.id
@@ -138,8 +164,17 @@ async fn list_of(
 }
 
 async fn remove(state: &ApiState, id: &str, kind: &str) -> Result<StatusCode, ApiError> {
+    remove_of(state, id, kind, None).await
+}
+
+async fn remove_of(
+    state: &ApiState,
+    id: &str,
+    kind: &str,
+    owner: Option<&TenantId>,
+) -> Result<StatusCode, ApiError> {
     let storage = storage(state)?;
-    by_id(storage, id, kind).await?;
+    by_id_of(storage, id, kind, owner).await?;
     storage.delete_siprec(id).await.map_err(internal)?;
     announce(state, id).await;
     Ok(StatusCode::NO_CONTENT)
@@ -161,6 +196,16 @@ pub struct SiprecServerResponse {
     pub required: bool,
     /// `auto`: SRTP over TLS, plain RTP otherwise. `required`: never plain.
     pub srtp: fcp_core::siprec::SiprecSrtp,
+    /// A platform server tenants' calls may be recorded to, after their own
+    /// servers. Always false on a tenant's server.
+    pub offered: bool,
+    /// The digest account's username, when the server challenges.
+    pub username: Option<String>,
+    /// A password is kept (it is never returned).
+    pub has_password: bool,
+    /// What each node's OPTIONS to it last found (`docs/SIPREC.md` §4.5),
+    /// on a list.
+    pub probes: Vec<SiprecProbeResponse>,
     #[serde(with = "crate::time::epoch_secs")]
     #[schema(value_type = String, format = DateTime)]
     pub created_at: u64,
@@ -182,9 +227,83 @@ impl SiprecServerResponse {
             priority: s.priority,
             required: s.required,
             srtp: s.srtp,
+            offered: s.offered,
+            has_password: s
+                .auth
+                .as_ref()
+                .is_some_and(|a| a.password.as_deref().is_some_and(|p| !p.is_empty())),
+            username: s.auth.map(|a| a.username),
+            probes: Vec::new(),
             created_at: secs(stored.created_at),
             updated_at: secs(stored.updated_at),
         })
+    }
+}
+
+/// One node's last OPTIONS to a recording server.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct SiprecProbeResponse {
+    pub node_id: String,
+    /// It answered, with any status.
+    pub up: bool,
+    pub status: Option<u16>,
+    pub latency_ms: Option<u64>,
+    /// Why it is down.
+    pub error: Option<String>,
+    #[serde(with = "crate::time::epoch_secs")]
+    #[schema(value_type = String, format = DateTime)]
+    pub checked_at: u64,
+    /// When it last went up or down, as the node saw it.
+    #[serde(with = "crate::time::epoch_secs")]
+    #[schema(value_type = String, format = DateTime)]
+    pub since: u64,
+    /// Not checked for three minutes: the node may be gone, or no longer
+    /// record to SIPREC.
+    pub stale: bool,
+}
+
+/// How long a probe is believed: three of the nodes' minutes.
+const PROBE_FRESH_SECS: u64 = 180;
+
+impl From<fcp_core::siprec::SiprecServerProbe> for SiprecProbeResponse {
+    fn from(p: fcp_core::siprec::SiprecServerProbe) -> Self {
+        let checked_at = secs(p.checked_at);
+        Self {
+            node_id: p.node_id,
+            up: p.up,
+            status: p.status,
+            latency_ms: p.latency_ms,
+            error: p.error,
+            checked_at,
+            since: secs(p.since),
+            stale: secs(SystemTime::now()).saturating_sub(checked_at) > PROBE_FRESH_SECS,
+        }
+    }
+}
+
+/// Each server's probes, by its URI. A store without them leaves none.
+async fn with_probes(state: &ApiState, servers: &mut [SiprecServerResponse]) {
+    let Some(store) = state
+        .storage
+        .as_ref()
+        .and_then(|s| s.call_recording_store())
+    else {
+        return;
+    };
+    let probes = match store.list_siprec_probes().await {
+        Ok(probes) => probes,
+        Err(e) => {
+            tracing::warn!(error = %e, "Could not read the recording servers' probes");
+            return;
+        }
+    };
+    for server in servers.iter_mut() {
+        server.probes = probes
+            .iter()
+            .filter(|p| p.server_uri == server.uri)
+            .cloned()
+            .map(SiprecProbeResponse::from)
+            .collect();
     }
 }
 
@@ -210,18 +329,56 @@ pub struct SiprecServerRequest {
     /// and only for a server reached over TLS.
     #[serde(default)]
     pub srtp: Option<fcp_core::siprec::SiprecSrtp>,
+    /// A platform server's: offer it to tenants, whose calls are recorded
+    /// to it after their own servers. Default false. Refused on a tenant's
+    /// server.
+    #[serde(default)]
+    pub offered: Option<bool>,
+    /// The digest account the server challenges for; absent or empty, none.
+    #[serde(default)]
+    pub username: Option<String>,
+    /// Absent or null: keep the password there is; empty: no password.
+    /// Never returned.
+    #[serde(default)]
+    pub password: Option<String>,
 }
 
 impl SiprecServerRequest {
-    fn into_entry(self) -> SiprecEntry {
-        SiprecEntry::Server(RecordingServer {
+    /// The server this request makes, the kept server's password used where
+    /// none is given.
+    fn into_entry(self, kept: Option<&SiprecEntry>) -> Result<SiprecEntry, ApiError> {
+        let kept_password = match kept {
+            Some(SiprecEntry::Server(RecordingServer {
+                auth: Some(auth), ..
+            })) => auth.password.clone(),
+            _ => None,
+        };
+        let auth = match self.username.map(|u| u.trim().to_string()) {
+            Some(username) if !username.is_empty() => {
+                let password = match self.password {
+                    Some(p) if p.is_empty() => None,
+                    Some(p) => Some(p),
+                    None => kept_password,
+                };
+                if password.is_none() {
+                    return Err(ApiError::BadRequest(
+                        "A recording server's account needs a password".into(),
+                    ));
+                }
+                Some(fcp_core::siprec::SiprecAuth { username, password })
+            }
+            _ => None,
+        };
+        Ok(SiprecEntry::Server(RecordingServer {
             name: self.name.trim().to_string(),
             uri: self.uri.trim().to_string(),
             enabled: self.enabled.unwrap_or(true),
             priority: self.priority.unwrap_or(1),
             required: self.required.unwrap_or(false),
             srtp: self.srtp.unwrap_or_default(),
-        })
+            offered: self.offered.unwrap_or(false),
+            auth,
+        }))
     }
 }
 
@@ -243,11 +400,12 @@ pub async fn list_servers(
     axum::extract::Query(page): axum::extract::Query<crate::page::PageQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
     require_platform(&identity)?;
-    let servers: Vec<SiprecServerResponse> = list_of(storage(&state)?, "server")
+    let mut servers: Vec<SiprecServerResponse> = list_of(storage(&state)?, "server")
         .await?
         .into_iter()
         .filter_map(SiprecServerResponse::new)
         .collect();
+    with_probes(&state, &mut servers).await;
     Ok(Json(crate::page::paginate(
         servers,
         &page,
@@ -296,7 +454,7 @@ pub async fn create_server(
     Json(req): Json<SiprecServerRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     require_platform(&identity)?;
-    let stored = StoredSiprec::new(req.into_entry());
+    let stored = StoredSiprec::new(req.into_entry(None)?);
     save(storage(&state)?, &stored).await?;
     announce(&state, &stored.id).await;
     Ok((StatusCode::CREATED, Json(SiprecServerResponse::new(stored))))
@@ -324,7 +482,7 @@ pub async fn update_server(
     require_platform(&identity)?;
     let storage = storage(&state)?;
     let mut stored = by_id(storage, &id, "server").await?;
-    stored.entry = req.into_entry();
+    stored.entry = req.into_entry(Some(&stored.entry))?;
     stored.updated_at = SystemTime::now();
     save(storage, &stored).await?;
     announce(&state, &stored.id).await;
@@ -350,6 +508,145 @@ pub async fn delete_server(
 ) -> Result<impl IntoResponse, ApiError> {
     require_platform(&identity)?;
     remove(&state, &id, "server").await
+}
+
+// ── A tenant's own servers ──────────────────────────────────────────────
+
+/// A tenant's request, refused if it would offer the server to others.
+fn tenant_entry(
+    req: SiprecServerRequest,
+    kept: Option<&SiprecEntry>,
+) -> Result<SiprecEntry, ApiError> {
+    if req.offered == Some(true) {
+        return Err(ApiError::BadRequest(
+            "Only a platform server is offered to tenants".into(),
+        ));
+    }
+    req.into_entry(kept)
+}
+
+/// GET /api/v1/siprec/servers — the tenant's own, by priority, then name.
+#[utoipa::path(
+    get,
+    path = "/api/v1/siprec/servers",
+    tag = "trunks",
+    operation_id = "tenant_siprec_servers_list",
+    params(crate::page::PageQuery),
+    responses(
+        (status = 200, description = "OK", body = crate::page::Page<SiprecServerResponse>),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn list_tenant_servers(
+    State(state): State<ApiState>,
+    tenant: crate::auth::TenantContext,
+    axum::extract::Query(page): axum::extract::Query<crate::page::PageQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    let mut servers: Vec<SiprecServerResponse> = rows_of(storage(&state)?, Some(&tenant.0))
+        .await?
+        .into_iter()
+        .filter_map(SiprecServerResponse::new)
+        .collect();
+    with_probes(&state, &mut servers).await;
+    Ok(Json(crate::page::paginate(
+        servers,
+        &page,
+        crate::page::Order::Ascending,
+        |s| format!("{:010}/{}/{}", s.priority, s.name, s.id),
+    )?))
+}
+
+/// GET /api/v1/siprec/servers/{id}
+#[utoipa::path(
+    get,
+    path = "/api/v1/siprec/servers/{id}",
+    tag = "trunks",
+    operation_id = "tenant_siprec_servers_get",
+    params(("id" = String, Path)),
+    responses(
+        (status = 200, description = "OK", body = SiprecServerResponse),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn get_tenant_server(
+    State(state): State<ApiState>,
+    tenant: crate::auth::TenantContext,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    let stored = by_id_of(storage(&state)?, &id, "server", Some(&tenant.0)).await?;
+    Ok(Json(SiprecServerResponse::new(stored)))
+}
+
+/// POST /api/v1/siprec/servers — 409 when the tenant has the name.
+#[utoipa::path(
+    post,
+    path = "/api/v1/siprec/servers",
+    tag = "trunks",
+    operation_id = "tenant_siprec_servers_create",
+    request_body = SiprecServerRequest,
+    responses(
+        (status = 201, description = "OK", body = SiprecServerResponse),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn create_tenant_server(
+    State(state): State<ApiState>,
+    tenant: crate::auth::TenantContext,
+    Json(req): Json<SiprecServerRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let mut stored = StoredSiprec::new(tenant_entry(req, None)?);
+    stored.tenant_id = Some(tenant.0);
+    save(storage(&state)?, &stored).await?;
+    announce(&state, &stored.id).await;
+    Ok((StatusCode::CREATED, Json(SiprecServerResponse::new(stored))))
+}
+
+/// PUT /api/v1/siprec/servers/{id} — replaces it whole.
+#[utoipa::path(
+    put,
+    path = "/api/v1/siprec/servers/{id}",
+    tag = "trunks",
+    operation_id = "tenant_siprec_servers_update",
+    params(("id" = String, Path)),
+    request_body = SiprecServerRequest,
+    responses(
+        (status = 200, description = "OK", body = SiprecServerResponse),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn update_tenant_server(
+    State(state): State<ApiState>,
+    tenant: crate::auth::TenantContext,
+    Path(id): Path<String>,
+    Json(req): Json<SiprecServerRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let storage = storage(&state)?;
+    let mut stored = by_id_of(storage, &id, "server", Some(&tenant.0)).await?;
+    stored.entry = tenant_entry(req, Some(&stored.entry))?;
+    stored.updated_at = SystemTime::now();
+    save(storage, &stored).await?;
+    announce(&state, &stored.id).await;
+    Ok(Json(SiprecServerResponse::new(stored)))
+}
+
+/// DELETE /api/v1/siprec/servers/{id}
+#[utoipa::path(
+    delete,
+    path = "/api/v1/siprec/servers/{id}",
+    tag = "trunks",
+    operation_id = "tenant_siprec_servers_delete",
+    params(("id" = String, Path)),
+    responses(
+        (status = 204, description = "Deleted"),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn delete_tenant_server(
+    State(state): State<ApiState>,
+    tenant: crate::auth::TenantContext,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    remove_of(&state, &id, "server", Some(&tenant.0)).await
 }
 
 // ── Rules ────────────────────────────────────────────────────────────────
@@ -618,7 +915,251 @@ mod tests {
             "name": "rec", "uri": "http://x"
         }))
         .unwrap()
-        .into_entry();
+        .into_entry(None)
+        .unwrap();
         assert!(check(&server, "s").is_err());
     }
+}
+
+// ─── Sessions (docs/SIPREC.md §4.5) ──────────────────────────────────────
+
+/// One SIPREC session of a call's recording, or one server's refusal.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct SiprecSessionResponse {
+    pub id: String,
+    pub tenant_id: String,
+    pub call_id: String,
+    /// The file recorded beside it, when there is one.
+    pub recording_id: Option<String>,
+    pub node_id: Option<String>,
+    pub server_name: String,
+    pub server_uri: String,
+    /// The recording dialog's Call-ID.
+    pub sip_call_id: Option<String>,
+    /// The RFC 7865 session id the metadata gave the server.
+    pub session_id: Option<String>,
+    /// `recording`, `ended` (by the node), `server_ended` (its BYE) or
+    /// `failed` (the server did not take the call).
+    pub outcome: String,
+    pub reason: Option<String>,
+    #[serde(with = "crate::time::epoch_secs")]
+    #[schema(value_type = String, format = DateTime)]
+    pub started_at: u64,
+    #[serde(default, with = "crate::time::epoch_secs_opt")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub ended_at: Option<u64>,
+    /// Packets forked to the server, both streams, counted at the end.
+    pub packets: u64,
+    /// The site the call was recorded at, for a session its link shipped.
+    pub site_id: Option<String>,
+}
+
+impl From<fcp_core::siprec::SiprecSessionRecord> for SiprecSessionResponse {
+    fn from(r: fcp_core::siprec::SiprecSessionRecord) -> Self {
+        Self {
+            id: r.id,
+            tenant_id: r.tenant_id.to_string(),
+            call_id: r.call_id,
+            recording_id: r.recording_id.map(|id| id.to_string()),
+            node_id: r.node_id,
+            server_name: r.server_name,
+            server_uri: r.server_uri,
+            sip_call_id: r.sip_call_id,
+            session_id: r.session_id,
+            outcome: r.outcome.as_str().to_string(),
+            reason: r.reason,
+            started_at: secs(r.started_at),
+            ended_at: r.ended_at.map(secs),
+            packets: r.packets,
+            site_id: r.site_id.map(|s| s.to_string()),
+        }
+    }
+}
+
+/// `?call_id=&server_uri=&outcome=` and, for a platform administrator,
+/// `tenant_id=`.
+#[derive(Debug, Default, Deserialize, utoipa::ToSchema, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+#[schema(as = siprec::SessionQuery)]
+pub struct SessionQuery {
+    pub call_id: Option<String>,
+    pub server_uri: Option<String>,
+    /// `recording`, `ended`, `server_ended` or `failed`.
+    pub outcome: Option<String>,
+    /// Platform route only: one tenant's sessions.
+    pub tenant_id: Option<String>,
+    pub limit: Option<usize>,
+    pub cursor: Option<String>,
+}
+
+async fn sessions_page(
+    state: &ApiState,
+    tenant: Option<TenantId>,
+    query: SessionQuery,
+) -> Result<crate::page::Page<SiprecSessionResponse>, ApiError> {
+    let store = storage(state)?
+        .call_recording_store()
+        .ok_or_else(|| ApiError::ServiceUnavailable("Recordings are not kept here".into()))?;
+    let outcome = query
+        .outcome
+        .as_deref()
+        .map(|o| {
+            fcp_core::siprec::SiprecSessionOutcome::parse(o)
+                .ok_or_else(|| ApiError::BadRequest(format!("Invalid outcome {o}")))
+        })
+        .transpose()?;
+    let page = crate::page::PageQuery {
+        limit: query.limit,
+        cursor: query.cursor,
+    };
+    let limit = page.limit()?;
+    let offset = page.offset()?;
+    let mut rows = store
+        .list_siprec_sessions(&fcp_core::siprec::SiprecSessionFilter {
+            tenant_id: tenant,
+            call_id: query.call_id.filter(|c| !c.is_empty()),
+            server_uri: query.server_uri.filter(|s| !s.is_empty()),
+            outcome,
+            // One more than the page, to know whether there is another.
+            limit: limit + 1,
+            offset,
+        })
+        .await
+        .map_err(internal)?;
+    let more = rows.len() > limit;
+    rows.truncate(limit);
+    Ok(crate::page::offset_page(
+        rows.into_iter().map(SiprecSessionResponse::from).collect(),
+        offset,
+        more,
+        None,
+    ))
+}
+
+/// GET /api/v1/siprec/sessions — the tenant's calls' SIPREC sessions, and
+/// each server that refused one, newest first.
+#[utoipa::path(
+    get,
+    path = "/api/v1/siprec/sessions",
+    tag = "trunks",
+    operation_id = "tenant_siprec_sessions_list",
+    params(SessionQuery),
+    responses(
+        (status = 200, description = "OK", body = crate::page::Page<SiprecSessionResponse>),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn list_tenant_sessions(
+    State(state): State<ApiState>,
+    tenant: crate::auth::TenantContext,
+    axum::extract::Query(query): axum::extract::Query<SessionQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    if query.tenant_id.is_some() {
+        return Err(ApiError::BadRequest(
+            "tenant_id is the platform route's: this lists the tenant's own".into(),
+        ));
+    }
+    Ok(Json(sessions_page(&state, Some(tenant.0), query).await?))
+}
+
+/// GET /api/v1/system/siprec/sessions — every tenant's, or one's.
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/siprec/sessions",
+    tag = "trunks",
+    operation_id = "siprec_sessions_list",
+    params(SessionQuery),
+    responses(
+        (status = 200, description = "OK", body = crate::page::Page<SiprecSessionResponse>),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn list_sessions(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    axum::extract::Query(query): axum::extract::Query<SessionQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_platform(&identity)?;
+    let tenant = query
+        .tenant_id
+        .as_deref()
+        .map(|t| {
+            t.parse::<TenantId>()
+                .map_err(|_| ApiError::BadRequest(format!("Invalid tenant_id {t}")))
+        })
+        .transpose()?;
+    Ok(Json(sessions_page(&state, tenant, query).await?))
+}
+
+// ─── A test (docs/SIPREC.md §4.5) ────────────────────────────────────────
+
+/// Ask a call manager to send server `id` OPTIONS now.
+async fn test_of(state: &ApiState, id: &str) -> Result<SiprecProbeResponse, ApiError> {
+    let supervisor = state.call_supervisor.as_ref().ok_or_else(|| {
+        ApiError::ServiceUnavailable("no call manager can be reached".to_string())
+    })?;
+    let (status, body) = supervisor
+        .test_siprec_server(id)
+        .await
+        .map_err(ApiError::ServiceUnavailable)?;
+    match status {
+        200..=299 => {
+            let probe: fcp_core::siprec::SiprecServerProbe = serde_json::from_value(body)
+                .map_err(|e| ApiError::Internal(format!("the node's answer: {e}")))?;
+            tracing::info!(server = %probe.server_uri, node = %probe.node_id, up = probe.up,
+                "Tested a recording server");
+            Ok(probe.into())
+        }
+        404 => Err(ApiError::NotFound(format!("SIPREC server {id} not found"))),
+        _ => Err(ApiError::ServiceUnavailable(
+            body["error"]
+                .as_str()
+                .unwrap_or("the call manager could not test the server")
+                .to_string(),
+        )),
+    }
+}
+
+/// POST /api/v1/system/siprec/servers/{id}/test — OPTIONS from a call
+/// manager now: whether the server answers, with what, how fast.
+#[utoipa::path(
+    post,
+    path = "/api/v1/system/siprec/servers/{id}/test",
+    tag = "trunks",
+    operation_id = "siprec_servers_test",
+    params(("id" = String, Path)),
+    responses(
+        (status = 200, description = "OK", body = SiprecProbeResponse),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn test_server(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_platform(&identity)?;
+    by_id(storage(&state)?, &id, "server").await?;
+    Ok(Json(test_of(&state, &id).await?))
+}
+
+/// POST /api/v1/siprec/servers/{id}/test — the tenant's own server.
+#[utoipa::path(
+    post,
+    path = "/api/v1/siprec/servers/{id}/test",
+    tag = "trunks",
+    operation_id = "tenant_siprec_servers_test",
+    params(("id" = String, Path)),
+    responses(
+        (status = 200, description = "OK", body = SiprecProbeResponse),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn test_tenant_server(
+    State(state): State<ApiState>,
+    tenant: crate::auth::TenantContext,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    by_id_of(storage(&state)?, &id, "server", Some(&tenant.0)).await?;
+    Ok(Json(test_of(&state, &id).await?))
 }

@@ -506,6 +506,8 @@ from .page_siprec_rule_response import PageSiprecRuleResponse
 from .page_siprec_rule_response_data_item import PageSiprecRuleResponseDataItem
 from .page_siprec_server_response import PageSiprecServerResponse
 from .page_siprec_server_response_data_item import PageSiprecServerResponseDataItem
+from .page_siprec_session_response import PageSiprecSessionResponse
+from .page_siprec_session_response_data_item import PageSiprecSessionResponseDataItem
 from .page_site_database_view import PageSiteDatabaseView
 from .page_site_database_view_data_item import PageSiteDatabaseViewDataItem
 from .page_site_response import PageSiteResponse
@@ -737,10 +739,12 @@ from .sip_block_settings import SipBlockSettings
 from .sip_trace_list_response import SipTraceListResponse
 from .sip_trace_response import SipTraceResponse
 from .siprec_direction import SiprecDirection
+from .siprec_probe_response import SiprecProbeResponse
 from .siprec_rule_request import SiprecRuleRequest
 from .siprec_rule_response import SiprecRuleResponse
 from .siprec_server_request import SiprecServerRequest
 from .siprec_server_response import SiprecServerResponse
+from .siprec_session_response import SiprecSessionResponse
 from .siprec_srtp import SiprecSrtp
 from .site_configuration import SiteConfiguration
 from .site_configuration_node import SiteConfigurationNode
@@ -1441,6 +1445,8 @@ __all__ = (
     "PageSiprecRuleResponseDataItem",
     "PageSiprecServerResponse",
     "PageSiprecServerResponseDataItem",
+    "PageSiprecSessionResponse",
+    "PageSiprecSessionResponseDataItem",
     "PageSiteDatabaseView",
     "PageSiteDatabaseViewDataItem",
     "PageSiteResponse",
@@ -1670,10 +1676,12 @@ __all__ = (
     "SignupResponse",
     "SipBlockSettings",
     "SiprecDirection",
+    "SiprecProbeResponse",
     "SiprecRuleRequest",
     "SiprecRuleResponse",
     "SiprecServerRequest",
     "SiprecServerResponse",
+    "SiprecSessionResponse",
     "SiprecSrtp",
     "SipTraceListResponse",
     "SipTraceResponse",

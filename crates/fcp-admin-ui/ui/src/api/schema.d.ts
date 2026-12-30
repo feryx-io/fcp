@@ -8073,6 +8073,117 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/siprec/servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/siprec/servers — the tenant's own, by priority, then name. */
+        get: operations["tenant_siprec_servers_list"];
+        put?: never;
+        /** POST /api/v1/siprec/servers — 409 when the tenant has the name. */
+        post: operations["tenant_siprec_servers_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/siprec/servers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/siprec/servers/{id} */
+        get: operations["tenant_siprec_servers_get"];
+        /** PUT /api/v1/siprec/servers/{id} — replaces it whole. */
+        put: operations["tenant_siprec_servers_update"];
+        post?: never;
+        /** DELETE /api/v1/siprec/servers/{id} */
+        delete: operations["tenant_siprec_servers_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/siprec/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /api/v1/siprec/sessions — the tenant's calls' SIPREC sessions, and
+         *     each server that refused one, newest first.
+         */
+        get: operations["tenant_siprec_sessions_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/siprec/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/system/siprec/sessions — every tenant's, or one's. */
+        get: operations["siprec_sessions_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/siprec/servers/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /api/v1/system/siprec/servers/{id}/test — OPTIONS from a call
+         *     manager now: whether the server answers, with what, how fast.
+         */
+        post: operations["siprec_servers_test"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/siprec/servers/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /api/v1/siprec/servers/{id}/test — the tenant's own server. */
+        post: operations["tenant_siprec_servers_test"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/siprec/rules": {
         parameters: {
             query?: never;
@@ -16957,10 +17068,65 @@ export interface components {
                 required: boolean;
                 /** @description `auto`: SRTP over TLS, plain RTP otherwise. `required`: never plain. */
                 srtp: components["schemas"]["SiprecSrtp"];
+                /**
+                 * @description A platform server tenants' calls may be recorded to, after their own
+                 *     servers. Always false on a tenant's server.
+                 */
+                offered: boolean;
+                /** @description The digest account's username, when the server challenges. */
+                username?: string | null;
+                /** @description A password is kept (it is never returned). */
+                has_password: boolean;
+                /**
+                 * @description What each node's OPTIONS to it last found (`docs/SIPREC.md` §4.5),
+                 *     on a list.
+                 */
+                probes: components["schemas"]["SiprecProbeResponse"][];
                 /** Format: date-time */
                 created_at: string;
                 /** Format: date-time */
                 updated_at: string;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
+        Page_SiprecSessionResponse: {
+            data: {
+                id: string;
+                tenant_id: string;
+                call_id: string;
+                /** @description The file recorded beside it, when there is one. */
+                recording_id?: string | null;
+                node_id?: string | null;
+                server_name: string;
+                server_uri: string;
+                /** @description The recording dialog's Call-ID. */
+                sip_call_id?: string | null;
+                /** @description The RFC 7865 session id the metadata gave the server. */
+                session_id?: string | null;
+                /**
+                 * @description `recording`, `ended` (by the node), `server_ended` (its BYE) or
+                 *     `failed` (the server did not take the call).
+                 */
+                outcome: string;
+                reason?: string | null;
+                /** Format: date-time */
+                started_at: string;
+                /** Format: date-time */
+                ended_at?: string | null;
+                /**
+                 * Format: int64
+                 * @description Packets forked to the server, both streams, counted at the end.
+                 */
+                packets: number;
+                /** @description The site the call was recorded at, for a session its link shipped. */
+                site_id?: string | null;
             }[];
             /** @description The cursor for the next page; null on the last. */
             next_cursor?: string | null;
@@ -20382,6 +20548,30 @@ export interface components {
          * @enum {string}
          */
         SiprecDirection: "inbound" | "outbound";
+        /** @description One node's last OPTIONS to a recording server. */
+        SiprecProbeResponse: {
+            node_id: string;
+            /** @description It answered, with any status. */
+            up: boolean;
+            /** Format: int32 */
+            status?: number | null;
+            /** Format: int64 */
+            latency_ms?: number | null;
+            /** @description Why it is down. */
+            error?: string | null;
+            /** Format: date-time */
+            checked_at: string;
+            /**
+             * Format: date-time
+             * @description When it last went up or down, as the node saw it.
+             */
+            since: string;
+            /**
+             * @description Not checked for three minutes: the node may be gone, or no longer
+             *     record to SIPREC.
+             */
+            stale: boolean;
+        };
         /** @description A selective recording rule, whole: a `PUT` replaces it. */
         SiprecRuleRequest: {
             name: string;
@@ -20434,6 +20624,19 @@ export interface components {
              */
             required?: boolean | null;
             srtp?: components["schemas"]["SiprecSrtp"] | null;
+            /**
+             * @description A platform server's: offer it to tenants, whose calls are recorded
+             *     to it after their own servers. Default false. Refused on a tenant's
+             *     server.
+             */
+            offered?: boolean | null;
+            /** @description The digest account the server challenges for; absent or empty, none. */
+            username?: string | null;
+            /**
+             * @description Absent or null: keep the password there is; empty: no password.
+             *     Never returned.
+             */
+            password?: string | null;
         };
         /** @description A recording server as the API shows it. */
         SiprecServerResponse: {
@@ -20451,10 +20654,56 @@ export interface components {
             required: boolean;
             /** @description `auto`: SRTP over TLS, plain RTP otherwise. `required`: never plain. */
             srtp: components["schemas"]["SiprecSrtp"];
+            /**
+             * @description A platform server tenants' calls may be recorded to, after their own
+             *     servers. Always false on a tenant's server.
+             */
+            offered: boolean;
+            /** @description The digest account's username, when the server challenges. */
+            username?: string | null;
+            /** @description A password is kept (it is never returned). */
+            has_password: boolean;
+            /**
+             * @description What each node's OPTIONS to it last found (`docs/SIPREC.md` §4.5),
+             *     on a list.
+             */
+            probes: components["schemas"]["SiprecProbeResponse"][];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /** @description One SIPREC session of a call's recording, or one server's refusal. */
+        SiprecSessionResponse: {
+            id: string;
+            tenant_id: string;
+            call_id: string;
+            /** @description The file recorded beside it, when there is one. */
+            recording_id?: string | null;
+            node_id?: string | null;
+            server_name: string;
+            server_uri: string;
+            /** @description The recording dialog's Call-ID. */
+            sip_call_id?: string | null;
+            /** @description The RFC 7865 session id the metadata gave the server. */
+            session_id?: string | null;
+            /**
+             * @description `recording`, `ended` (by the node), `server_ended` (its BYE) or
+             *     `failed` (the server did not take the call).
+             */
+            outcome: string;
+            reason?: string | null;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            ended_at?: string | null;
+            /**
+             * Format: int64
+             * @description Packets forked to the server, both streams, counted at the end.
+             */
+            packets: number;
+            /** @description The site the call was recorded at, for a session its link shipped. */
+            site_id?: string | null;
         };
         /**
          * @description SRTP to a recording server (`docs/SIPREC.md` §2.2, Q6).
@@ -23150,7 +23399,7 @@ export interface components {
              * @description A name from `/api/v1/webhooks/event-types`, or `webhook.test`
              * @enum {string}
              */
-            event_type: "call.initiated" | "call.ringing" | "call.progress" | "call.answered" | "call.ended" | "call.failed" | "call.emergency" | "call.emergency_completed" | "emergency.notification_failed" | "call.parked" | "call.unparked" | "call.park_timed_out" | "call.quality_poor" | "call.held" | "call.resumed" | "call.transcript" | "call.party_joined" | "call.party_left" | "media.session_started" | "media.session_ended" | "media.dtmf_received" | "media.quality_warning" | "ivr.prompt_started" | "ivr.prompt_completed" | "ivr.input_gathered" | "ivr.gather_timeout" | "recording.started" | "recording.completed" | "recording.failed" | "flow.started" | "flow.node_executed" | "flow.waiting_for_input" | "flow.completed" | "flow.failed" | "system.started" | "system.stopping" | "system.health_check" | "system.config_changed" | "system.node_draining" | "system.node_drained" | "system.node_joined" | "system.node_left" | "system.cluster_view_changed" | "system.version_skew" | "system.site_link_changed" | "system.service_up" | "system.service_down" | "system.backup_completed" | "system.backup_failed" | "system.backup_overdue" | "system.storage_low" | "system.storage_recovered" | "system.kek_unreachable" | "system.kek_recovered" | "system.check_failed" | "system.check_recovered" | "system.process_resource_high" | "system.process_resource_normal" | "system.certificate_expiring" | "system.certificate_renewed" | "system.load_high" | "system.load_normal" | "system.registrations_dropped" | "system.registrations_recovered" | "system.trunk_failures_high" | "system.trunk_failures_normal" | "system.redis_memory_high" | "system.redis_memory_normal" | "system.sip_source_blocked" | "system.sip_source_denied" | "system.settings_changed" | "system.restart_pending" | "system.restart_completed" | "device.firmware_behind" | "device.push_failed" | "email.failed" | "user.created" | "user.updated" | "user.deleted" | "user.deprovisioned" | "user.restored" | "user.renamed" | "user.enabled" | "user.disabled" | "user.calling_changed" | "user.contact_changed" | "user.signed_in" | "user.sign_in_failed" | "hoteling.login" | "hoteling.logout" | "hoteling.pin_locked" | "hoteling.pin_unlocked" | "registration.registered" | "registration.refreshed" | "registration.unregistered" | "registration.expired" | "registration.failed" | "voicemail.message_recorded" | "voicemail.transcribed" | "voicemail.message_deleted" | "voicemail.message_played" | "voicemail.mwi_updated" | "voicemail.mailbox_created" | "voicemail.mailbox_updated" | "voicemail.mailbox_deleted" | "voicemail.pin_locked" | "voicemail.pin_unlocked" | "conference.participant_joined" | "conference.participant_left" | "conference.room_locked" | "conference.room_unlocked" | "conference.recording_started" | "conference.recording_stopped" | "conference.pin_failed" | "conference.room_destroyed" | "conference.meeting_created" | "conference.meeting_updated" | "conference.meeting_deleted" | "conference.meeting_started" | "conference.meeting_ended" | "conference.dial_out_invited" | "conference.dial_out_failed" | "conference.video_state_changed" | "conference.content_started" | "conference.content_stopped" | "conference.video_overload" | "conference.video_layout_changed" | "conference.active_speaker_changed" | "conference.hand_raised" | "conference.hand_lowered" | "conference.stage_joined" | "conference.stage_left" | "conference.question_asked" | "conference.question_published" | "conference.question_answered" | "conference.question_dismissed" | "conference.chat_deleted" | "conference.chat_muted" | "conference.webinar_live" | "conference.webinar_ended" | "conference.rtmp_live" | "conference.rtmp_failed" | "queue.caller_enqueued" | "queue.caller_dequeued" | "queue.caller_abandoned" | "queue.caller_overflowed" | "queue.agent_logged_in" | "queue.agent_logged_out" | "queue.agent_state_changed" | "queue.agent_kicked" | "queue.callback_initiated" | "queue.stats_snapshot" | "queue.caller_transferred" | "queue.supervisor_joined" | "queue.supervisor_left" | "queue.callback_attempted" | "queue.callback_completed" | "queue.callback_failed" | "queue.service_level_warning" | "queue.service_level_recovered" | "queue.queue_draining" | "queue.queue_drained" | "queue.campaign_call_placed" | "queue.campaign_call_connected" | "queue.campaign_call_failed" | "presence.status_changed" | "presence.watcher_added" | "presence.watcher_removed" | "presence.publish_received" | "presence.dialog_changed" | "presence.user_changed" | "presence.user_call" | "presence.publish_expiry_warning" | "presence.publish_expired" | "line.appearance_changed" | "sip.message_captured" | "billing.call_rated" | "billing.balance_changed" | "billing.balance_low" | "billing.balance_recovered" | "billing.balance_depleted" | "billing.call_rejected" | "billing.call_cut_off" | "cdr.written" | "cdr.archived" | "trunk.registered" | "trunk.registration_failed" | "trunk.health_changed" | "compliance.hold_placed" | "compliance.hold_released" | "compliance.subject_request_completed" | "speech.cap_near" | "speech.cap_reached" | "speech.cap_cleared" | "pstn.number_bought" | "pstn.number_failed" | "pstn.number_released" | "pstn.connection_drifted" | "pstn.account_failing" | "pstn.emergency_registration_failed" | "webhook.test";
+            event_type: "call.initiated" | "call.ringing" | "call.progress" | "call.answered" | "call.ended" | "call.failed" | "call.emergency" | "call.emergency_completed" | "emergency.notification_failed" | "call.parked" | "call.unparked" | "call.park_timed_out" | "call.quality_poor" | "call.held" | "call.resumed" | "call.transcript" | "call.party_joined" | "call.party_left" | "media.session_started" | "media.session_ended" | "media.dtmf_received" | "media.quality_warning" | "ivr.prompt_started" | "ivr.prompt_completed" | "ivr.input_gathered" | "ivr.gather_timeout" | "recording.started" | "recording.completed" | "recording.failed" | "recording.siprec_started" | "recording.siprec_failed" | "recording.siprec_ended" | "flow.started" | "flow.node_executed" | "flow.waiting_for_input" | "flow.completed" | "flow.failed" | "system.started" | "system.stopping" | "system.health_check" | "system.config_changed" | "system.node_draining" | "system.node_drained" | "system.node_joined" | "system.node_left" | "system.cluster_view_changed" | "system.version_skew" | "system.site_link_changed" | "system.service_up" | "system.service_down" | "system.backup_completed" | "system.backup_failed" | "system.backup_overdue" | "system.storage_low" | "system.storage_recovered" | "system.kek_unreachable" | "system.kek_recovered" | "system.check_failed" | "system.check_recovered" | "system.process_resource_high" | "system.process_resource_normal" | "system.certificate_expiring" | "system.certificate_renewed" | "system.load_high" | "system.load_normal" | "system.registrations_dropped" | "system.registrations_recovered" | "system.trunk_failures_high" | "system.trunk_failures_normal" | "system.redis_memory_high" | "system.redis_memory_normal" | "system.sip_source_blocked" | "system.sip_source_denied" | "system.settings_changed" | "system.restart_pending" | "system.restart_completed" | "device.firmware_behind" | "device.push_failed" | "email.failed" | "user.created" | "user.updated" | "user.deleted" | "user.deprovisioned" | "user.restored" | "user.renamed" | "user.enabled" | "user.disabled" | "user.calling_changed" | "user.contact_changed" | "user.signed_in" | "user.sign_in_failed" | "hoteling.login" | "hoteling.logout" | "hoteling.pin_locked" | "hoteling.pin_unlocked" | "registration.registered" | "registration.refreshed" | "registration.unregistered" | "registration.expired" | "registration.failed" | "voicemail.message_recorded" | "voicemail.transcribed" | "voicemail.message_deleted" | "voicemail.message_played" | "voicemail.mwi_updated" | "voicemail.mailbox_created" | "voicemail.mailbox_updated" | "voicemail.mailbox_deleted" | "voicemail.pin_locked" | "voicemail.pin_unlocked" | "conference.participant_joined" | "conference.participant_left" | "conference.room_locked" | "conference.room_unlocked" | "conference.recording_started" | "conference.recording_stopped" | "conference.pin_failed" | "conference.room_destroyed" | "conference.meeting_created" | "conference.meeting_updated" | "conference.meeting_deleted" | "conference.meeting_started" | "conference.meeting_ended" | "conference.dial_out_invited" | "conference.dial_out_failed" | "conference.video_state_changed" | "conference.content_started" | "conference.content_stopped" | "conference.video_overload" | "conference.video_layout_changed" | "conference.active_speaker_changed" | "conference.hand_raised" | "conference.hand_lowered" | "conference.stage_joined" | "conference.stage_left" | "conference.question_asked" | "conference.question_published" | "conference.question_answered" | "conference.question_dismissed" | "conference.chat_deleted" | "conference.chat_muted" | "conference.webinar_live" | "conference.webinar_ended" | "conference.rtmp_live" | "conference.rtmp_failed" | "queue.caller_enqueued" | "queue.caller_dequeued" | "queue.caller_abandoned" | "queue.caller_overflowed" | "queue.agent_logged_in" | "queue.agent_logged_out" | "queue.agent_state_changed" | "queue.agent_kicked" | "queue.callback_initiated" | "queue.stats_snapshot" | "queue.caller_transferred" | "queue.supervisor_joined" | "queue.supervisor_left" | "queue.callback_attempted" | "queue.callback_completed" | "queue.callback_failed" | "queue.service_level_warning" | "queue.service_level_recovered" | "queue.queue_draining" | "queue.queue_drained" | "queue.campaign_call_placed" | "queue.campaign_call_connected" | "queue.campaign_call_failed" | "presence.status_changed" | "presence.watcher_added" | "presence.watcher_removed" | "presence.publish_received" | "presence.dialog_changed" | "presence.user_changed" | "presence.user_call" | "presence.publish_expiry_warning" | "presence.publish_expired" | "line.appearance_changed" | "sip.message_captured" | "billing.call_rated" | "billing.balance_changed" | "billing.balance_low" | "billing.balance_recovered" | "billing.balance_depleted" | "billing.call_rejected" | "billing.call_cut_off" | "cdr.written" | "cdr.archived" | "trunk.registered" | "trunk.registration_failed" | "trunk.health_changed" | "compliance.hold_placed" | "compliance.hold_released" | "compliance.subject_request_completed" | "speech.cap_near" | "speech.cap_reached" | "speech.cap_cleared" | "pstn.number_bought" | "pstn.number_failed" | "pstn.number_released" | "pstn.connection_drifted" | "pstn.account_failing" | "pstn.emergency_registration_failed" | "webhook.test";
             /**
              * Format: date-time
              * @description When the event happened, RFC 3339.
@@ -42643,6 +42892,304 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    tenant_siprec_servers_list: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SiprecServerResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    tenant_siprec_servers_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SiprecServerRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiprecServerResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    tenant_siprec_servers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiprecServerResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    tenant_siprec_servers_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SiprecServerRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiprecServerResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    tenant_siprec_servers_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    tenant_siprec_sessions_list: {
+        parameters: {
+            query?: {
+                call_id?: string;
+                server_uri?: string;
+                /** @description `recording`, `ended`, `server_ended` or `failed`. */
+                outcome?: string;
+                /** @description Platform route only: one tenant's sessions. */
+                tenant_id?: string;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SiprecSessionResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    siprec_sessions_list: {
+        parameters: {
+            query?: {
+                call_id?: string;
+                server_uri?: string;
+                /** @description `recording`, `ended`, `server_ended` or `failed`. */
+                outcome?: string;
+                /** @description Platform route only: one tenant's sessions. */
+                tenant_id?: string;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SiprecSessionResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    siprec_servers_test: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiprecProbeResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    tenant_siprec_servers_test: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiprecProbeResponse"];
+                };
             };
             /** @description An error */
             default: {

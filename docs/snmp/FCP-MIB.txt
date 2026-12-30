@@ -2551,6 +2551,27 @@ fcpPushFailed NOTIFICATION-TYPE
          device.push_failed."
     ::= { fcpServiceTrapsPrefix 14 }
 
+fcpSiprecFailed NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpCallId,
+        fcpReason
+    }
+    STATUS current
+    DESCRIPTION
+        "No SIPREC recording server took a call, at its start or after
+         the server recording it left. From the event
+         recording.siprec_failed."
+    ::= { fcpServiceTrapsPrefix 15 }
+
 -- Every other event.
 
 fcpEventNotification NOTIFICATION-TYPE
@@ -2583,7 +2604,8 @@ fcpEventNotification NOTIFICATION-TYPE
          call.party_left, media.session_started, media.session_ended,
          media.dtmf_received, ivr.prompt_started, ivr.prompt_completed,
          ivr.input_gathered, ivr.gather_timeout, recording.started,
-         recording.completed, flow.started, flow.node_executed,
+         recording.completed, recording.siprec_started,
+         recording.siprec_ended, flow.started, flow.node_executed,
          flow.waiting_for_input, flow.completed, system.config_changed,
          device.firmware_behind, user.created, user.updated,
          user.deleted, user.deprovisioned, user.restored, user.renamed,
@@ -2802,7 +2824,8 @@ fcpServiceTrapsGroup NOTIFICATION-GROUP
         fcpSpeechCapReached,
         fcpSpeechCapCleared,
         fcpEmailFailed,
-        fcpPushFailed
+        fcpPushFailed,
+        fcpSiprecFailed
     }
     STATUS current
     DESCRIPTION
