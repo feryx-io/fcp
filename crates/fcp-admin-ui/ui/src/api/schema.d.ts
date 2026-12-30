@@ -2794,7 +2794,9 @@ export interface paths {
          *     parties and ends before the recorder starts, so this returns once the
          *     recording is running. `409` when the call is not anchored, is already
          *     recorded, or the announcement failed under a policy that does not
-         *     record without one.
+         *     record without one, or SIPREC is asked for and no server is configured.
+         *     `502` when SIPREC alone is asked for and the server does not take the
+         *     call.
          */
         post: operations["media_start_recording"];
         delete?: never;
@@ -16951,6 +16953,10 @@ export interface components {
                  * @description Lower is tried first.
                  */
                 priority: number;
+                /** @description A call recorded to SIPREC ends when no server takes it. */
+                required: boolean;
+                /** @description `auto`: SRTP over TLS, plain RTP otherwise. `required`: never plain. */
+                srtp: components["schemas"]["SiprecSrtp"];
                 /** Format: date-time */
                 created_at: string;
                 /** Format: date-time */
@@ -18364,6 +18370,11 @@ export interface components {
              */
             recording_notice_interval_secs?: number | null;
             /**
+             * @description Where the tenant's recordings go when what starts one does not say:
+             *     `file`, `siprec` (the platform's recording servers), or both.
+             */
+            recording_destinations: components["schemas"]["RecordingDestination"][];
+            /**
              * Format: int32
              * @description Days the tenant gives itself to answer a subject request.
              */
@@ -19255,6 +19266,12 @@ export interface components {
             /** @description Users whose devices all move but whom nothing places where they are. */
             unplaced_nomadic: number;
         };
+        /**
+         * @description Where a call's recording goes (`docs/SIPREC.md` §2): a file on the node,
+         *     a SIPREC recording server, or both.
+         * @enum {string}
+         */
+        RecordingDestination: "file" | "siprec";
         RecordingResponse: {
             id: string;
             tenant_id: string;
@@ -20411,6 +20428,12 @@ export interface components {
              * @description Lower is tried first. Default 1.
              */
             priority?: number | null;
+            /**
+             * @description End a call recorded to SIPREC when no server takes it (fail
+             *     closed). Default false: the call goes on unrecorded.
+             */
+            required?: boolean | null;
+            srtp?: components["schemas"]["SiprecSrtp"] | null;
         };
         /** @description A recording server as the API shows it. */
         SiprecServerResponse: {
@@ -20424,11 +20447,20 @@ export interface components {
              * @description Lower is tried first.
              */
             priority: number;
+            /** @description A call recorded to SIPREC ends when no server takes it. */
+            required: boolean;
+            /** @description `auto`: SRTP over TLS, plain RTP otherwise. `required`: never plain. */
+            srtp: components["schemas"]["SiprecSrtp"];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             updated_at: string;
         };
+        /**
+         * @description SRTP to a recording server (`docs/SIPREC.md` §2.2, Q6).
+         * @enum {string}
+         */
+        SiprecSrtp: "auto" | "required";
         /**
          * @description A site's settings as its link last saw them: the site's admin keeps them
          *     (`docs/CONFIGURATION_IN_DATABASE.md` §5); the cloud only shows them.
@@ -21281,6 +21313,12 @@ export interface components {
              *     under the tenant and the day, named for the call.
              */
             path?: string | null;
+            /**
+             * @description Where the recording goes: a file on the node, the platform's SIPREC
+             *     recording servers (`docs/SIPREC.md`), or both. Absent: the tenant's
+             *     `recording_destinations` (a file unless the tenant says otherwise).
+             */
+            destinations?: components["schemas"]["RecordingDestination"][] | null;
         };
         /** @description System status response. */
         StatusResponse: {
@@ -22512,6 +22550,8 @@ export interface components {
             recording_consent_on_failure?: string | null;
             /** Format: int32 */
             recording_notice_interval_secs?: number | null;
+            /** @description Not empty; each at most once. */
+            recording_destinations?: components["schemas"]["RecordingDestination"][] | null;
             /** Format: int32 */
             subject_request_days?: number | null;
             cdr_erasure?: string | null;
@@ -23289,6 +23329,21 @@ export interface components {
             path?: string | null;
             /** @description What the parties were told: `announced`, `failed` or `not_required`. */
             consent?: string | null;
+            siprec?: components["schemas"]["media.SiprecRecording"] | null;
+        };
+        /** @description A recording's SIPREC session. */
+        "media.SiprecRecording": {
+            /**
+             * @description `recording`, or `failed` when the server did not take the call and
+             *     the file goes on alone.
+             */
+            status: string;
+            /** @description The server, while it records. */
+            server?: string | null;
+            /** @description The recording session's SIP Call-ID. */
+            sip_call_id?: string | null;
+            /** @description Why the server did not take the call. */
+            reason?: string | null;
         };
     };
     responses: never;

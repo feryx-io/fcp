@@ -1836,6 +1836,8 @@ async fn siprec_servers_and_rules_are_the_platforms_and_move_once() {
         .await;
     assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
     assert_eq!(made.json["enabled"], true);
+    assert_eq!(made.json["required"], false, "fail open unless asked");
+    assert_eq!(made.json["srtp"], "auto", "SRTP where it can be had");
     let server_path = format!("{servers}/{}", made.json["id"].as_str().unwrap());
     for (body, code) in [
         (server("rec-a", 1), StatusCode::CONFLICT),
@@ -1846,6 +1848,15 @@ async fn siprec_servers_and_rules_are_the_platforms_and_move_once() {
         (
             json!({"name": " ", "uri": "sip:x@y"}),
             StatusCode::BAD_REQUEST,
+        ),
+        // Never plain needs a server reached over TLS.
+        (
+            json!({"name": "plain", "uri": "sip:x@y", "srtp": "required"}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"name": "plain", "uri": "sip:x@y", "srtp": "sometimes"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
         ),
     ] {
         let res = app.admin(Method::POST, servers, Some(body.clone())).await;
@@ -1864,6 +1875,30 @@ async fn siprec_servers_and_rules_are_the_platforms_and_move_once() {
     assert_eq!(changed.status, StatusCode::OK, "{}", changed.text);
     assert_eq!(changed.json["priority"], 1, "replaced whole");
     assert_eq!(changed.json["enabled"], false);
+    let required = app
+        .admin(
+            Method::PUT,
+            &server_path,
+            Some(json!({
+                "name": "rec-a",
+                "uri": "sips:rec-a@rec.example.com",
+                "required": true,
+                "srtp": "required"
+            })),
+        )
+        .await;
+    assert_eq!(required.status, StatusCode::OK, "{}", required.text);
+    assert_eq!(required.json["required"], true);
+    assert_eq!(required.json["srtp"], "required");
+    let changed = app
+        .admin(
+            Method::PUT,
+            &server_path,
+            Some(json!({"name": "rec-a", "uri": "sips:rec-a@rec.example.com", "enabled": false})),
+        )
+        .await;
+    assert_eq!(changed.json["required"], false, "replaced whole");
+    assert_eq!(changed.json["srtp"], "auto", "replaced whole");
 
     // Rules: made, refused, read, replaced; a server's id is no rule's.
     let made_rule = app

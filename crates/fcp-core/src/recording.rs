@@ -392,6 +392,39 @@ pub trait RecordingStore: Send + Sync {
 
 // ── Call recordings (docs/COMPLIANCE_FOLLOWUPS.md §4) ───────────────────
 
+/// Where a call's recording goes (`docs/SIPREC.md` §2): a file on the node,
+/// a SIPREC recording server, or both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum RecordingDestination {
+    File,
+    Siprec,
+}
+
+impl RecordingDestination {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            RecordingDestination::File => "file",
+            RecordingDestination::Siprec => "siprec",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "file" => Some(RecordingDestination::File),
+            "siprec" => Some(RecordingDestination::Siprec),
+            _ => None,
+        }
+    }
+}
+
+/// Where a tenant's recordings go when nothing that starts one says: a
+/// file, as before SIPREC.
+pub fn default_recording_destinations() -> Vec<RecordingDestination> {
+    vec![RecordingDestination::File]
+}
+
 /// Why a call is being recorded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

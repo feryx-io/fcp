@@ -96,7 +96,7 @@ impl ComplianceStore for PostgresComplianceStore {
                     webinar_question_retention_days, webinar_registrant_retention_days,
                     recording_consent, recording_consent_prompt_id, updated_at,
                     recording_consent_on_failure, recording_notice_interval_secs,
-                    subject_request_days, cdr_erasure
+                    subject_request_days, cdr_erasure, recording_destinations
              FROM compliance_policies WHERE tenant_id = $1",
         )
         .bind(tenant_id.to_string())
@@ -140,6 +140,18 @@ impl ComplianceStore for PostgresComplianceStore {
                 &row.try_get::<String, _>("cdr_erasure")?,
             )
             .unwrap_or_default(),
+            recording_destinations: {
+                let names: Vec<String> = row.try_get("recording_destinations")?;
+                let parsed: Vec<_> = names
+                    .iter()
+                    .filter_map(|n| fcp_core::recording::RecordingDestination::parse(n))
+                    .collect();
+                if parsed.is_empty() {
+                    fcp_core::recording::default_recording_destinations()
+                } else {
+                    parsed
+                }
+            },
             updated_at: to_system_time(updated_at),
         }))
     }
@@ -154,9 +166,9 @@ impl ComplianceStore for PostgresComplianceStore {
                  voicemail_retention_days, recording_consent_on_failure,
                  recording_notice_interval_secs, subject_request_days, cdr_erasure,
                  conference_chat_retention_days, webinar_question_retention_days,
-                 webinar_registrant_retention_days)
+                 webinar_registrant_retention_days, recording_destinations)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-                     $17, $18)
+                     $17, $18, $19)
              ON CONFLICT (tenant_id) DO UPDATE SET
                 cdr_retention_days = EXCLUDED.cdr_retention_days,
                 sip_trace_retention_days = EXCLUDED.sip_trace_retention_days,
@@ -174,7 +186,8 @@ impl ComplianceStore for PostgresComplianceStore {
                 cdr_erasure = EXCLUDED.cdr_erasure,
                 conference_chat_retention_days = EXCLUDED.conference_chat_retention_days,
                 webinar_question_retention_days = EXCLUDED.webinar_question_retention_days,
-                webinar_registrant_retention_days = EXCLUDED.webinar_registrant_retention_days",
+                webinar_registrant_retention_days = EXCLUDED.webinar_registrant_retention_days,
+                recording_destinations = EXCLUDED.recording_destinations",
         )
         .bind(policy.tenant_id.to_string())
         .bind(days(policy.cdr_retention_days))
@@ -194,6 +207,13 @@ impl ComplianceStore for PostgresComplianceStore {
         .bind(days(policy.conference_chat_retention_days))
         .bind(days(policy.webinar_question_retention_days))
         .bind(days(policy.webinar_registrant_retention_days))
+        .bind(
+            policy
+                .recording_destinations
+                .iter()
+                .map(|d| d.as_str().to_string())
+                .collect::<Vec<_>>(),
+        )
         .execute(self.pool())
         .await?;
         Ok(())

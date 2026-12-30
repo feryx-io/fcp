@@ -11,6 +11,8 @@ from ..types import UNSET, Unset
 from ..types import UNSET, Unset
 from typing import cast
 
+if TYPE_CHECKING:
+  from ..models.media_siprec_recording import MediaSiprecRecording
 
 
 
@@ -30,6 +32,7 @@ class MediaRecordingResponse:
             recording_id (None | str | Unset): The recording's id, when one started.
             path (None | str | Unset): The file it is written to, when one started.
             consent (None | str | Unset): What the parties were told: `announced`, `failed` or `not_required`.
+            siprec (MediaSiprecRecording | None | Unset):
      """
 
     call_id: str
@@ -37,6 +40,7 @@ class MediaRecordingResponse:
     recording_id: None | str | Unset = UNSET
     path: None | str | Unset = UNSET
     consent: None | str | Unset = UNSET
+    siprec: MediaSiprecRecording | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -44,6 +48,7 @@ class MediaRecordingResponse:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.media_siprec_recording import MediaSiprecRecording # noqa: PLC0415
         call_id = self.call_id
 
         status = self.status
@@ -66,6 +71,14 @@ class MediaRecordingResponse:
         else:
             consent = self.consent
 
+        siprec: dict[str, Any] | None | Unset
+        if isinstance(self.siprec, Unset):
+            siprec = UNSET
+        elif isinstance(self.siprec, MediaSiprecRecording):
+            siprec = self.siprec.to_dict()
+        else:
+            siprec = self.siprec
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -79,6 +92,8 @@ class MediaRecordingResponse:
             field_dict["path"] = path
         if consent is not UNSET:
             field_dict["consent"] = consent
+        if siprec is not UNSET:
+            field_dict["siprec"] = siprec
 
         return field_dict
 
@@ -86,6 +101,7 @@ class MediaRecordingResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.media_siprec_recording import MediaSiprecRecording # noqa: PLC0415
         d = dict(src_dict)
         call_id = d.pop("call_id")
 
@@ -121,12 +137,33 @@ class MediaRecordingResponse:
         consent = _parse_consent(d.pop("consent", UNSET))
 
 
+        def _parse_siprec(data: object) -> MediaSiprecRecording | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                siprec_type_0 = MediaSiprecRecording.from_dict(data)
+
+
+
+                return siprec_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(MediaSiprecRecording | None | Unset, data)
+
+        siprec = _parse_siprec(d.pop("siprec", UNSET))
+
+
         media_recording_response = cls(
             call_id=call_id,
             status=status,
             recording_id=recording_id,
             path=path,
             consent=consent,
+            siprec=siprec,
         )
 
 

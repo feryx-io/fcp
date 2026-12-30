@@ -4053,10 +4053,11 @@ impl FlowCallHandler {
         call_id: CallId,
         format: fcp_flow::schema::RecordingFormat,
         variable: String,
+        destinations: Option<Vec<fcp_core::recording::RecordingDestination>>,
         next: String,
         on_error: Option<String>,
     ) -> Result<()> {
-        use crate::recording::{RecordingError, RecordingPath};
+        use crate::recording::{Destinations, RecordingError, RecordingPath};
 
         let context_entry = self
             .contexts
@@ -4092,28 +4093,38 @@ impl FlowCallHandler {
             fcp_flow::schema::RecordingFormat::Mp3 => "mp3",
         };
         let started = recorder
-            .start(
+            .start_to(
                 &call_id,
                 fcp_core::recording::CallRecordingSource::Flow,
                 RecordingPath::Dated { extension },
+                destinations.as_deref().map(Destinations::from_list),
             )
             .await;
 
         let mut context_guard = context.write().await;
         match started {
             Ok(recording) => {
+                // The file, when the recording goes to one.
+                let file = recording.file.clone().unwrap_or_default();
                 info!(
                     call_id = %call_id,
-                    recording_path = %recording.file,
+                    recording_path = %file,
                     consent = recording.consent.as_str(),
                     "Recording started successfully"
                 );
-                context_guard.set_variable(variable, recording.file);
+                context_guard.set_variable(variable, file);
                 context_guard.set_variable("recording_status".to_string(), "active".to_string());
                 context_guard.set_variable(
                     "recording_consent".to_string(),
                     recording.consent.as_str().to_string(),
                 );
+                // Where SIPREC stands: `recording`, `failed` or empty.
+                let siprec = match &recording.siprec {
+                    Some(crate::recording::SiprecOutcome::Recording { .. }) => "recording",
+                    Some(crate::recording::SiprecOutcome::Failed { .. }) => "failed",
+                    None => "",
+                };
+                context_guard.set_variable("recording_siprec".to_string(), siprec.to_string());
                 context_guard.current_node = next;
             }
             Err(e) => {
@@ -5313,6 +5324,7 @@ impl FlowCallHandler {
             FlowExecutionResult::WaitingForRecording {
                 format,
                 variable,
+                destinations,
                 next,
                 on_error,
             } => {
@@ -5324,8 +5336,15 @@ impl FlowCallHandler {
 
                 drop(context_guard);
 
-                self.handle_start_recording(call_id, format, variable, next, on_error)
-                    .await?;
+                self.handle_start_recording(
+                    call_id,
+                    format,
+                    variable,
+                    destinations,
+                    next,
+                    on_error,
+                )
+                .await?;
             }
 
             FlowExecutionResult::StoppingRecording { next, on_error } => {

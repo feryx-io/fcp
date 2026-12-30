@@ -41,6 +41,10 @@ pub enum SystemCause {
     /// The caller never acknowledged the answer: the 200 OK was sent for
     /// 64·T1 and no ACK came (RFC 3261 §13.3.1.4).
     AnswerNotAcknowledged,
+    /// The call's recording to SIPREC was required and no recording server
+    /// took it, or the one recording it left and no other would
+    /// (`docs/SIPREC.md` §7, Q5).
+    RecordingRequired,
     /// Anything else the platform decided.
     Other,
 }

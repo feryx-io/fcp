@@ -90,7 +90,27 @@ pub fn sdp_address(sdp: &str) -> Option<IpAddr> {
 /// Whether an anchored leg whose SDP is `sdp` and whose SIP came from
 /// `seen` must have its RTP address learned rather than read off the SDP.
 pub fn learns_media_address(sdp: &str, seen: IpAddr) -> bool {
-    sdp_address(sdp).is_some_and(|advertised| behind_nat(advertised, seen))
+    sdp_address(sdp)
+        .is_some_and(|advertised| behind_nat(advertised, seen) && !same_host(advertised, seen))
+}
+
+/// A peer on this machine: it names loopback and was seen at another of
+/// the machine's own addresses — a client beside a host-networked node
+/// whose connection left by the machine's LAN address while its media
+/// leaves from the loopback address it named. Its loopback is this
+/// machine's, so the address it names reaches it; learning its media from
+/// where its SIP came from instead refused every packet (Anvil's CI
+/// against the compose stack, since #639). A phone seen at another
+/// loopback address is left as it is: the test kit's stand-in for NAT.
+fn same_host(advertised: IpAddr, seen: IpAddr) -> bool {
+    let (advertised, seen) = (canonical(advertised), canonical(seen));
+    advertised.is_loopback() && !seen.is_loopback() && is_own_address(seen)
+}
+
+/// Whether `ip` is one of this machine's addresses: only those can be
+/// bound.
+fn is_own_address(ip: IpAddr) -> bool {
+    std::net::UdpSocket::bind(SocketAddr::new(ip, 0)).is_ok()
 }
 
 /// The host of a SIP URI or Contact, when it is an address.
@@ -228,6 +248,30 @@ mod tests {
             flow_node: None,
             node_id: None,
         }
+    }
+
+    #[test]
+    fn a_client_on_this_machine_names_an_address_that_reaches_it() {
+        // Seen at an address this machine holds (the one a connection to
+        // a public address would leave from), naming loopback.
+        let probe = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+        let own = probe
+            .connect("192.0.2.1:9")
+            .ok()
+            .and_then(|()| probe.local_addr().ok())
+            .map(|a| a.ip())
+            .filter(|ip| !ip.is_unspecified() && !ip.is_loopback());
+        let Some(own) = own else {
+            eprintln!("skipped: this machine has no address but loopback");
+            return;
+        };
+        let sdp = "v=0\r\nc=IN IP4 127.0.0.70\r\nm=audio 4000 RTP/AVP 0\r\n";
+        assert!(behind_nat(ip("127.0.0.70"), own));
+        assert!(!learns_media_address(sdp, own), "{own} is this machine");
+        // Another loopback address is the test kit's NAT, and stays so.
+        assert!(learns_media_address(sdp, ip("127.0.0.2")));
+        // An address this machine does not hold is a phone elsewhere.
+        assert!(learns_media_address(sdp, ip("203.0.113.7")));
     }
 
     #[test]

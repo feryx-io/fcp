@@ -170,6 +170,8 @@ mod tests {
             uri: "sip:recorder@example.com".into(),
             enabled: true,
             priority: 1,
+            required: false,
+            srtp: Default::default(),
         }]
     }
 
@@ -220,6 +222,8 @@ mod tests {
                 uri: "sips:recorder@example.com".into(),
                 enabled: true,
                 priority: 1,
+                required: false,
+                srtp: Default::default(),
             }],
             rules: vec![],
             ..Default::default()
@@ -236,6 +240,8 @@ mod tests {
                 uri: "sip:recorder@example.com".into(),
                 enabled: false,
                 priority: 1,
+                required: false,
+                srtp: Default::default(),
             }],
             rules: vec![],
             ..Default::default()
@@ -265,6 +271,8 @@ mod tests {
                 uri: "http://example.com".into(),
                 enabled: true,
                 priority: 1,
+                required: false,
+                srtp: Default::default(),
             }],
             rules: vec![],
             ..Default::default()
@@ -282,6 +290,8 @@ mod tests {
                 uri: "sip:recorder@example.com".into(),
                 enabled: true,
                 priority: 1,
+                required: false,
+                srtp: Default::default(),
             }],
             rules: vec![],
             ..Default::default()
@@ -299,6 +309,8 @@ mod tests {
                 uri: "sip:recorder@example.com".into(),
                 enabled: true,
                 priority: 1,
+                required: false,
+                srtp: Default::default(),
             }],
             rules: vec![],
             ..Default::default()
@@ -525,6 +537,8 @@ mod tests {
             uri: "sip:two@example.com".into(),
             enabled: true,
             priority: 2,
+            required: false,
+            srtp: Default::default(),
         };
         let cfg = SiprecConfig {
             policy: RecordingPolicy::All,

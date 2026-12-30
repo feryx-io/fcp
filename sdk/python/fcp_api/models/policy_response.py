@@ -8,6 +8,7 @@ from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
 
+from ..models.recording_destination import RecordingDestination
 from ..types import UNSET, Unset
 from typing import cast
 import datetime
@@ -29,6 +30,9 @@ class PolicyResponse:
             recording_consent (str):
             recording_consent_on_failure (str): `record` or `skip`: whether a recording goes ahead when its
                 announcement cannot be played.
+            recording_destinations (list[RecordingDestination]): Where the tenant's recordings go when what starts one does
+                not say:
+                `file`, `siprec` (the platform's recording servers), or both.
             subject_request_days (int): Days the tenant gives itself to answer a subject request.
             cdr_erasure (str): `pseudonymise` or `delete`: what an erasure does to call records.
             cdr_archive_required (bool): CDRs are deleted only once the archive has confirmed them.
@@ -59,6 +63,7 @@ class PolicyResponse:
     tenant_id: str
     recording_consent: str
     recording_consent_on_failure: str
+    recording_destinations: list[RecordingDestination]
     subject_request_days: int
     cdr_erasure: str
     cdr_archive_required: bool
@@ -89,6 +94,13 @@ class PolicyResponse:
         recording_consent = self.recording_consent
 
         recording_consent_on_failure = self.recording_consent_on_failure
+
+        recording_destinations = []
+        for recording_destinations_item_data in self.recording_destinations:
+            recording_destinations_item = recording_destinations_item_data.value
+            recording_destinations.append(recording_destinations_item)
+
+
 
         subject_request_days = self.subject_request_days
 
@@ -185,6 +197,7 @@ class PolicyResponse:
             "tenant_id": tenant_id,
             "recording_consent": recording_consent,
             "recording_consent_on_failure": recording_consent_on_failure,
+            "recording_destinations": recording_destinations,
             "subject_request_days": subject_request_days,
             "cdr_erasure": cdr_erasure,
             "cdr_archive_required": cdr_archive_required,
@@ -230,6 +243,16 @@ class PolicyResponse:
         recording_consent = d.pop("recording_consent")
 
         recording_consent_on_failure = d.pop("recording_consent_on_failure")
+
+        recording_destinations = []
+        _recording_destinations = d.pop("recording_destinations")
+        for recording_destinations_item_data in (_recording_destinations):
+            recording_destinations_item = RecordingDestination(recording_destinations_item_data)
+
+
+
+            recording_destinations.append(recording_destinations_item)
+
 
         subject_request_days = d.pop("subject_request_days")
 
@@ -378,6 +401,7 @@ class PolicyResponse:
             tenant_id=tenant_id,
             recording_consent=recording_consent,
             recording_consent_on_failure=recording_consent_on_failure,
+            recording_destinations=recording_destinations,
             subject_request_days=subject_request_days,
             cdr_erasure=cdr_erasure,
             cdr_archive_required=cdr_archive_required,

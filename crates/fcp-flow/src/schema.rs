@@ -403,6 +403,12 @@ pub enum NodeType {
         #[serde(default = "default_recording_var")]
         variable: String,
 
+        /// Where the recording goes: `file`, `siprec` (the platform's
+        /// recording servers, `docs/SIPREC.md`), or both. Absent: the
+        /// tenant's `recording_destinations`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        destinations: Option<Vec<fcp_core::recording::RecordingDestination>>,
+
         /// Next node to execute
         next: String,
 
@@ -782,6 +788,38 @@ fn default_pin_attempts() -> u32 {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_start_recording_node_names_where_it_goes_or_leaves_it_to_the_tenant() {
+        use fcp_core::recording::RecordingDestination;
+        let node: NodeType = serde_json::from_value(serde_json::json!({
+            "type": "start_recording",
+            "destinations": ["siprec"],
+            "next": "after"
+        }))
+        .unwrap();
+        let NodeType::StartRecording { destinations, .. } = &node else {
+            panic!("{node:?}");
+        };
+        assert_eq!(
+            destinations.as_deref(),
+            Some(&[RecordingDestination::Siprec][..])
+        );
+        let plain: NodeType =
+            serde_json::from_value(serde_json::json!({"type": "start_recording", "next": "after"}))
+                .unwrap();
+        assert!(matches!(
+            plain,
+            NodeType::StartRecording {
+                destinations: None,
+                ..
+            }
+        ));
+        assert!(!serde_json::to_string(&plain)
+            .unwrap()
+            .contains("destinations"));
+    }
+
     use super::*;
 
     #[test]

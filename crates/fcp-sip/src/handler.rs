@@ -1200,6 +1200,12 @@ impl SipMessageHandler {
             redirect_tickets: Arc::new(crate::call_control::RedirectTickets::default()),
             serving: Arc::new(std::sync::OnceLock::new()),
         };
+        // Recordings may go to SIPREC through this node's SIP client
+        // (`docs/SIPREC.md`).
+        if let Some(uac) = &this.uac {
+            this.call_recorder
+                .enable_siprec(Arc::clone(uac), this.local_addr_slot.clone());
+        }
 
         // Start session timer event loop
         this.spawn_session_timer_listener();
@@ -1265,6 +1271,9 @@ impl SipMessageHandler {
     /// recorded once whoever asks.
     pub fn with_call_recorder(mut self, recorder: Arc<crate::recording::CallRecorder>) -> Self {
         recorder.install();
+        if let Some(uac) = &self.uac {
+            recorder.enable_siprec(Arc::clone(uac), self.local_addr_slot.clone());
+        }
         self.call_recorder = recorder;
         self
     }
@@ -3525,6 +3534,19 @@ impl SipMessageHandler {
                         .unwrap_or_default();
                     if supervisions.is_supervisor(&sip_call_id) {
                         supervisions.hung_up(&sip_call_id).await;
+                        let response = self.create_simple_response(request, 200, "OK");
+                        handle.send_final(response).await;
+                        return Ok(());
+                    }
+                }
+                // A recording server ending the SIPREC session it took
+                // (`docs/SIPREC.md` §2): answered here, the recording moved
+                // on by the recorder.
+                {
+                    let sip_call_id = sip_parse::header(request.headers(), "Call-ID")
+                        .map(|c| c.trim().to_string())
+                        .unwrap_or_default();
+                    if self.call_recorder.siprec_hung_up(&sip_call_id) {
                         let response = self.create_simple_response(request, 200, "OK");
                         handle.send_final(response).await;
                         return Ok(());
@@ -9226,6 +9248,7 @@ impl SipMessageHandler {
                 .credentials
                 .as_ref()
                 .map(crate::trunk_egress::TrunkAccount::pair),
+            contact_params: None,
         };
 
         // Add 5-second timeout for each INVITE to prevent TLS hangs
@@ -21444,6 +21467,28 @@ impl SipMessageHandler {
 
         self.end_call_after_media(&call, reason, false, "hangup");
         Ok(())
+    }
+
+    /// Let the recorder end a call whose SIPREC recording is required and
+    /// lost (`docs/SIPREC.md` §7, Q5): both legs get BYE with a `Reason`
+    /// saying so, and the record says why.
+    pub fn install_recording_hooks(self: &Arc<Self>) {
+        let me = Arc::downgrade(self);
+        self.call_recorder
+            .set_on_required_lost(Arc::new(move |call_id, detail| {
+                let Some(me) = me.upgrade() else { return };
+                let reason = fcp_cdr::TerminationReason::system(
+                    fcp_cdr::SystemCause::RecordingRequired,
+                    format!("the recording is required: {detail}"),
+                );
+                if let Err(e) = me.hangup_call_by_id_saying(
+                    &call_id,
+                    reason,
+                    Some("SIP;cause=500;text=\"Recording required\""),
+                ) {
+                    warn!(call_id = %call_id, error = %e, "A call whose required recording was lost could not be ended");
+                }
+            }));
     }
 
     /// Start the recording a call's INVITE decided on

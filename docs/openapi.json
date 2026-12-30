@@ -7880,7 +7880,7 @@
           "media"
         ],
         "summary": "POST /v1/calls/:call_id/recording/start",
-        "description": "Record a call, through the tenant's consent step\n(`docs/COMPLIANCE_FOLLOWUPS.md` §8.1): the announcement plays to both\nparties and ends before the recorder starts, so this returns once the\nrecording is running. `409` when the call is not anchored, is already\nrecorded, or the announcement failed under a policy that does not\nrecord without one.",
+        "description": "Record a call, through the tenant's consent step\n(`docs/COMPLIANCE_FOLLOWUPS.md` §8.1): the announcement plays to both\nparties and ends before the recorder starts, so this returns once the\nrecording is running. `409` when the call is not anchored, is already\nrecorded, or the announcement failed under a policy that does not\nrecord without one, or SIPREC is asked for and no server is configured.\n`502` when SIPREC alone is asked for and the server does not take the\ncall.",
         "operationId": "media_start_recording",
         "parameters": [
           {
@@ -53872,6 +53872,8 @@
                 "uri",
                 "enabled",
                 "priority",
+                "required",
+                "srtp",
                 "created_at",
                 "updated_at"
               ],
@@ -53894,6 +53896,14 @@
                   "format": "int32",
                   "description": "Lower is tried first.",
                   "minimum": 0
+                },
+                "required": {
+                  "type": "boolean",
+                  "description": "A call recorded to SIPREC ends when no server takes it."
+                },
+                "srtp": {
+                  "$ref": "#/components/schemas/SiprecSrtp",
+                  "description": "`auto`: SRTP over TLS, plain RTP otherwise. `required`: never plain."
                 },
                 "created_at": {
                   "type": "string",
@@ -57930,6 +57940,7 @@
           "tenant_id",
           "recording_consent",
           "recording_consent_on_failure",
+          "recording_destinations",
           "subject_request_days",
           "cdr_erasure",
           "cdr_archive_required",
@@ -58036,6 +58047,13 @@
             "format": "int32",
             "description": "A notice tone every this many seconds while a call is recorded.",
             "minimum": 0
+          },
+          "recording_destinations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecordingDestination"
+            },
+            "description": "Where the tenant's recordings go when what starts one does not say:\n`file`, `siprec` (the platform's recording servers), or both."
           },
           "subject_request_days": {
             "type": "integer",
@@ -60261,6 +60279,14 @@
             "minimum": 0
           }
         }
+      },
+      "RecordingDestination": {
+        "type": "string",
+        "description": "Where a call's recording goes (`docs/SIPREC.md` §2): a file on the node,\na SIPREC recording server, or both.",
+        "enum": [
+          "file",
+          "siprec"
+        ]
       },
       "RecordingResponse": {
         "type": "object",
@@ -63325,6 +63351,24 @@
             "format": "int32",
             "description": "Lower is tried first. Default 1.",
             "minimum": 0
+          },
+          "required": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "End a call recorded to SIPREC when no server takes it (fail\nclosed). Default false: the call goes on unrecorded."
+          },
+          "srtp": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SiprecSrtp",
+                "description": "`auto` (the default): SRTP to a server reached over TLS (`sips:` or\n`;transport=tls`), plain RTP otherwise. `required`: never plain,\nand only for a server reached over TLS."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -63338,6 +63382,8 @@
           "uri",
           "enabled",
           "priority",
+          "required",
+          "srtp",
           "created_at",
           "updated_at"
         ],
@@ -63361,6 +63407,14 @@
             "description": "Lower is tried first.",
             "minimum": 0
           },
+          "required": {
+            "type": "boolean",
+            "description": "A call recorded to SIPREC ends when no server takes it."
+          },
+          "srtp": {
+            "$ref": "#/components/schemas/SiprecSrtp",
+            "description": "`auto`: SRTP over TLS, plain RTP otherwise. `required`: never plain."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -63370,6 +63424,14 @@
             "format": "date-time"
           }
         }
+      },
+      "SiprecSrtp": {
+        "type": "string",
+        "description": "SRTP to a recording server (`docs/SIPREC.md` §2.2, Q6).",
+        "enum": [
+          "auto",
+          "required"
+        ]
       },
       "SiteConfiguration": {
         "type": "object",
@@ -65462,6 +65524,16 @@
               "null"
             ],
             "description": "Where the recording is written, under the tenant's directory; the\nextension picks the format (`.wav` or `.opus`). Absent: a WAV file\nunder the tenant and the day, named for the call."
+          },
+          "destinations": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/RecordingDestination"
+            },
+            "description": "Where the recording goes: a file on the node, the platform's SIPREC\nrecording servers (`docs/SIPREC.md`), or both. Absent: the tenant's\n`recording_destinations` (a file unless the tenant says otherwise)."
           }
         }
       },
@@ -69086,6 +69158,16 @@
             "format": "int32",
             "minimum": 0
           },
+          "recording_destinations": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/RecordingDestination"
+            },
+            "description": "Not empty; each at most once."
+          },
           "subject_request_days": {
             "type": [
               "integer",
@@ -71846,6 +71928,51 @@
               "null"
             ],
             "description": "What the parties were told: `announced`, `failed` or `not_required`."
+          },
+          "siprec": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/media.SiprecRecording",
+                "description": "The SIPREC session, when the recording was asked to go to one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "media.SiprecRecording": {
+        "type": "object",
+        "description": "A recording's SIPREC session.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "`recording`, or `failed` when the server did not take the call and\nthe file goes on alone."
+          },
+          "server": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The server, while it records."
+          },
+          "sip_call_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The recording session's SIP Call-ID."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the server did not take the call."
           }
         }
       }

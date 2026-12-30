@@ -531,6 +531,48 @@ impl MediaManager {
         self.backend.remove_party(call_id).await
     }
 
+    /// Fork both legs for a recording server (`docs/SIPREC.md` §4.1): A's
+    /// fork, then B's, ports bound for the offer.
+    pub async fn fork_legs(&self, call_id: &CallId) -> Result<Vec<crate::fork::ForkedLeg>> {
+        self.backend.fork_legs(call_id).await
+    }
+
+    /// Where a fork sends, from the server's answer.
+    pub async fn connect_fork(
+        &self,
+        call_id: &CallId,
+        fork: &crate::fork::ForkedLeg,
+        to: crate::fork::ForkDestination,
+    ) -> Result<()> {
+        self.backend
+            .connect_fork(call_id, fork.fork, fork.clock_rate, to)
+            .await
+    }
+
+    /// What a fork has sent.
+    pub async fn fork_counters(
+        &self,
+        call_id: &CallId,
+        fork: u64,
+    ) -> Result<crate::fork::ForkCounters> {
+        self.backend.fork_counters(call_id, fork).await
+    }
+
+    /// Remove a fork; its ports go back.
+    pub async fn remove_fork(&self, call_id: &CallId, fork: u64) -> Result<()> {
+        self.backend.remove_fork(call_id, fork).await
+    }
+
+    /// Stop a fork sending, or start it again.
+    pub async fn pause_fork(&self, call_id: &CallId, fork: u64, paused: bool) -> Result<()> {
+        self.backend.pause_fork(call_id, fork, paused).await
+    }
+
+    /// What each leg of a call sends now, A first.
+    pub async fn leg_codecs(&self, call_id: &CallId) -> Result<Vec<crate::fork::LegCodec>> {
+        self.backend.leg_codecs(call_id).await
+    }
+
     pub async fn play_file_looped(
         &self,
         call_id: &CallId,

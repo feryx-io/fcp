@@ -26,7 +26,7 @@ const message = (err: unknown, what: string) => (err instanceof Error ? err.mess
 type ServerForm = { id: string | null; req: SiprecServerRequest }
 type RuleForm = { id: string | null; req: SiprecRuleRequest; trunks: string }
 
-const emptyServer = (): ServerForm => ({ id: null, req: { name: '', uri: 'sip:', enabled: true, priority: 1 } })
+const emptyServer = (): ServerForm => ({ id: null, req: { name: '', uri: 'sip:', enabled: true, priority: 1, required: false, srtp: 'auto' } })
 const emptyRule = (): RuleForm => ({
   id: null,
   trunks: '',
@@ -100,7 +100,7 @@ export function SiprecPage() {
         <CardHeader className="flex flex-row items-start justify-between">
           <div>
             <CardTitle>Recording servers</CardTitle>
-            <CardDescription>A call is sent to the enabled server of the lowest priority.</CardDescription>
+            <CardDescription>A call is sent to the enabled server of the lowest priority; if it does not take the call, the next. A server that does not answer is tried last until it does.</CardDescription>
           </div>
           <Button requires="POST /system/siprec/servers" onClick={() => { setError(null); setServerForm(emptyServer()) }}>
             <Plus className="mr-2 h-4 w-4" /> New Server
@@ -132,11 +132,13 @@ export function SiprecPage() {
                   <TableCell className="font-medium">
                     {s.name}
                     {!s.enabled && <Badge variant="outline" className="ml-2">off</Badge>}
+                    {s.required && <Badge variant="secondary" className="ml-2">required</Badge>}
+                    {s.srtp === 'required' && <Badge variant="secondary" className="ml-2">SRTP only</Badge>}
                   </TableCell>
                   <TableCell className="font-mono text-sm">{s.uri}</TableCell>
                   <TableCell className="text-right">
                     <Button requires="PUT /system/siprec/servers/:id" variant="ghost" size="sm" aria-label={`Edit server ${s.name}`}
-                      onClick={() => { setError(null); setServerForm({ id: s.id, req: { name: s.name, uri: s.uri, enabled: s.enabled, priority: s.priority } }) }}>
+                      onClick={() => { setError(null); setServerForm({ id: s.id, req: { name: s.name, uri: s.uri, enabled: s.enabled, priority: s.priority, required: s.required, srtp: s.srtp } }) }}>
                       <Pencil className="h-4 w-4" />
                     </Button>
                     <Button requires="DELETE /system/siprec/servers/:id" variant="ghost" size="sm" aria-label={`Delete server ${s.name}`}
@@ -241,6 +243,28 @@ export function SiprecPage() {
               <div className="flex items-center gap-2">
                 <Switch id="srs-enabled" checked={server.enabled ?? true} onCheckedChange={(v) => updateServer({ enabled: v })} />
                 <Label htmlFor="srs-enabled">Enabled</Label>
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <Switch id="srs-required" checked={server.required ?? false} onCheckedChange={(v) => updateServer({ required: v })} />
+                  <Label htmlFor="srs-required">Required</Label>
+                </div>
+                <p className="text-sm text-muted-foreground">
+                  A call recorded to SIPREC ends when no server takes it, or when the server recording it leaves and no other
+                  takes it. Off: the call goes on unrecorded.
+                </p>
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <Switch id="srs-srtp" checked={server.srtp === 'required'}
+                    onCheckedChange={(v) => updateServer({ srtp: v ? 'required' : 'auto' })} />
+                  <Label htmlFor="srs-srtp">SRTP only</Label>
+                </div>
+                <p className="text-sm text-muted-foreground">
+                  To a server reached over TLS (<span className="font-mono">sips:</span> or{' '}
+                  <span className="font-mono">;transport=tls</span>) the call is sent as SRTP; otherwise as plain RTP. On: never
+                  plain, and the URI must be reached over TLS.
+                </p>
               </div>
               {error && <p className="text-sm text-destructive">{error}</p>}
             </div>

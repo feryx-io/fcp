@@ -272,6 +272,7 @@ from .me_set_greeting_active_request import MeSetGreetingActiveRequest
 from .me_update_message_request import MeUpdateMessageRequest
 from .media_preferences import MediaPreferences
 from .media_recording_response import MediaRecordingResponse
+from .media_siprec_recording import MediaSiprecRecording
 from .meeting_response import MeetingResponse
 from .message_response import MessageResponse
 from .mfa_ticket_request import MfaTicketRequest
@@ -646,6 +647,7 @@ from .rate_plan_response import RatePlanResponse
 from .rate_response import RateResponse
 from .readiness_response import ReadinessResponse
 from .readiness_summary import ReadinessSummary
+from .recording_destination import RecordingDestination
 from .recording_response import RecordingResponse
 from .recovery_codes import RecoveryCodes
 from .redirect_request import RedirectRequest
@@ -739,6 +741,7 @@ from .siprec_rule_request import SiprecRuleRequest
 from .siprec_rule_response import SiprecRuleResponse
 from .siprec_server_request import SiprecServerRequest
 from .siprec_server_response import SiprecServerResponse
+from .siprec_srtp import SiprecSrtp
 from .site_configuration import SiteConfiguration
 from .site_configuration_node import SiteConfigurationNode
 from .site_database_view import SiteDatabaseView
@@ -1198,6 +1201,7 @@ __all__ = (
     "MailboxStatsResponse",
     "MediaPreferences",
     "MediaRecordingResponse",
+    "MediaSiprecRecording",
     "MeetingResponse",
     "MeGreetingResponse",
     "MeMailboxResponse",
@@ -1578,6 +1582,7 @@ __all__ = (
     "RateResponse",
     "ReadinessResponse",
     "ReadinessSummary",
+    "RecordingDestination",
     "RecordingResponse",
     "RecoveryCodes",
     "RedirectionAccountResponse",
@@ -1669,6 +1674,7 @@ __all__ = (
     "SiprecRuleResponse",
     "SiprecServerRequest",
     "SiprecServerResponse",
+    "SiprecSrtp",
     "SipTraceListResponse",
     "SipTraceResponse",
     "SiteConfiguration",

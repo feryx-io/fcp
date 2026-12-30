@@ -23,6 +23,29 @@ pub struct StartRecordingRequest {
     /// under the tenant and the day, named for the call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// Where the recording goes: a file on the node, the platform's SIPREC
+    /// recording servers (`docs/SIPREC.md`), or both. Absent: the tenant's
+    /// `recording_destinations` (a file unless the tenant says otherwise).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destinations: Option<Vec<fcp_core::recording::RecordingDestination>>,
+}
+
+/// A recording's SIPREC session.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[schema(as = media::SiprecRecording)]
+pub struct SiprecRecording {
+    /// `recording`, or `failed` when the server did not take the call and
+    /// the file goes on alone.
+    pub status: String,
+    /// The server, while it records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    /// The recording session's SIP Call-ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sip_call_id: Option<String>,
+    /// Why the server did not take the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// What the node answered a recording request with.
@@ -41,6 +64,9 @@ pub struct RecordingResponse {
     /// What the parties were told: `announced`, `failed` or `not_required`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consent: Option<String>,
+    /// The SIPREC session, when the recording was asked to go to one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub siprec: Option<SiprecRecording>,
 }
 
 /// POST /v1/calls/:call_id/recording/start
@@ -50,7 +76,9 @@ pub struct RecordingResponse {
 /// parties and ends before the recorder starts, so this returns once the
 /// recording is running. `409` when the call is not anchored, is already
 /// recorded, or the announcement failed under a policy that does not
-/// record without one.
+/// record without one, or SIPREC is asked for and no server is configured.
+/// `502` when SIPREC alone is asked for and the server does not take the
+/// call.
 #[utoipa::path(
     post,
     path = "/api/v1/calls/{call_id}/recording/start",
