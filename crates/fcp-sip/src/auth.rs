@@ -77,7 +77,10 @@ pub struct Ha1Authenticator<S: Ha1CredentialStore> {
     /// Where a challenge left unanswered goes, and a sign-in that clears
     /// them (`crate::auth_block`, §2.2).
     on_unanswered: fn(IpAddr, Option<&str>),
-    on_signed_in: fn(IpAddr),
+    on_signed_in: fn(IpAddr, &str),
+    /// Whether a name is held at a shared address (§2.6): its requests from
+    /// there are refused without their credentials being looked at.
+    is_held: fn(IpAddr, &str) -> bool,
 }
 
 impl<S: Ha1CredentialStore> Ha1Authenticator<S> {
@@ -99,6 +102,7 @@ impl<S: Ha1CredentialStore> Ha1Authenticator<S> {
             on_failure: crate::auth_block::note_failure,
             on_unanswered: crate::auth_block::note_unanswered,
             on_signed_in: crate::auth_block::note_signed_in,
+            is_held: crate::auth_block::is_name_held,
         }
     }
 
@@ -313,6 +317,13 @@ impl<S: Ha1CredentialStore> Ha1Authenticator<S> {
             return AuthOutcome::Failed;
         };
         let username = username.as_str().trim_end_matches('@');
+        if source.is_some_and(|source| (self.is_held)(source, username)) {
+            debug!(
+                username = %username,
+                "Refusing credentials: the name is held at this address (sign-in security §2.6)"
+            );
+            return AuthOutcome::Failed;
+        }
 
         if realm.as_str() != self.realm.as_str() {
             debug!(realm = %realm, "Refusing credentials for another realm");
@@ -398,7 +409,7 @@ impl<S: Ha1CredentialStore> Ha1Authenticator<S> {
                 );
             }
             if let Some(source) = source {
-                (self.on_signed_in)(source);
+                (self.on_signed_in)(source, username);
             }
             AuthOutcome::Authenticated {
                 username: username.to_string(),
@@ -891,7 +902,7 @@ mod tests {
                 .unwrap()
                 .push((ip, user.map(str::to_string), false));
         }
-        fn signed_in(ip: IpAddr) {
+        fn signed_in(ip: IpAddr, _username: &str) {
             SEEN.lock().unwrap().push((ip, None, true));
         }
         let seen = |ip: IpAddr| -> Vec<(Option<String>, bool)> {
