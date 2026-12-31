@@ -1619,11 +1619,6 @@ async fn unanswered_challenges_hold_the_name_at_a_shared_address_and_block_a_lon
     let blocked = stack.blocked().await;
     assert_eq!(blocked.len(), 1, "{blocked:?}");
     assert_eq!(blocked[0].0, "127.0.0.7");
-    let log = stack.log().await;
-    assert!(
-        log.contains("never signed in"),
-        "the block is for unanswered challenges:\n{log}"
-    );
 
     // An office: Bob signs in, and a phone there never answers for Alice.
     let office = Ipv4Addr::new(127, 0, 0, 6);
@@ -1642,11 +1637,10 @@ async fn unanswered_challenges_hold_the_name_at_a_shared_address_and_block_a_lon
         blocked.iter().all(|(source, _)| source != "127.0.0.6"),
         "the shared address was blocked: {blocked:?}"
     );
-    let log = stack.log().await;
-    assert!(
-        log.contains("Holding a name at a shared address") && log.contains("username=alice"),
-        "Alice is held at the office:\n{log}"
-    );
+    let status = stack.get("/status").await;
+    let held = &status["auth_block"]["held_names"];
+    assert_eq!(held[0]["source"], "127.0.0.6", "{status}");
+    assert_eq!(held[0]["username"], "alice", "{status}");
 
     // Bob at the office carries on; Alice there is refused, even with her
     // password, until the hold ends; Alice elsewhere is not.
@@ -1674,4 +1668,15 @@ async fn unanswered_challenges_hold_the_name_at_a_shared_address_and_block_a_lon
             "127.0.0.1:5999".parse().unwrap(),
         )
         .await;
+
+    // Read last: taking the log stops the call manager.
+    let log = stack.log().await;
+    assert!(
+        log.contains("never signed in"),
+        "the lone address is blocked for unanswered challenges:\n{log}"
+    );
+    assert!(
+        log.contains("Holding a name at a shared address") && log.contains("username=alice"),
+        "Alice is held at the office:\n{log}"
+    );
 }
