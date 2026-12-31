@@ -189,7 +189,9 @@ challenged and dropped.
   `note_challenged`) or wrong ones on a nonce this node never issued.
 - **What clears it:** any sign-in from the address. A phone's first REGISTER or
   INVITE is always challenged and answered within a second, so its count never
-  builds; an office behind one NAT address signs in all day.
+  builds; an office behind one NAT address signs in all day. A sign-in also
+  makes the address shared for a day, where failures are counted by name
+  (§2.6).
 - **The block:** `max_unanswered` (30) within `unanswered_window_secs` (10
   minutes) blocks the source the same way failures do: escalated, shared,
   recorded and denied after repeats. It is recorded with `reason = unanswered`
@@ -268,6 +270,49 @@ admits: it never exempts from blocking, and access rules never reach the
 nodes' sign-in checks, an automatic deny's check, or a site from its cloud
 (a site keeps its own). The page shows them under Access rules, a card per
 service.
+
+### 2.6 Shared addresses: the name held, not the address (v0.25.917)
+
+On D8 on 2026-12-30 a desk phone at home kept alice's old password after it
+was changed for the app. Its REGISTERs, each challenged and never answered with
+the right password, blocked the home address three times in a day (10
+unanswered within an hour, as D8 is set), and the third block made a week's
+deny rule. Bob's app at the same address signed in every hour, and each
+sign-in cleared the count (§2.2), but the phone filled it again in between. So
+everyone at home was cut off, the app's TLS connections reset at accept,
+because of one name.
+
+- **A shared address:** one that some account proved its password from within
+  the last day (`SHARED_ADDRESS_SECS`). This node remembers it in memory
+  (`fcp_sip::auth_block`).
+- **Counted by name there:** wrong credentials and unanswered challenges from a
+  shared address count per name, against the same limits and windows as an
+  address (`max_failures` in `window_secs`, `max_unanswered` in
+  `unanswered_window_secs`). A sign-in by a name clears that name's count.
+- **The hold:** a name that reaches the limit is held at that address for
+  `block_secs`, doubled for each earlier hold of that name there within
+  `repeat_window_secs` when escalating. While held, that name's requests from
+  that address are refused without their credentials being read, even the
+  right password (it could otherwise be guessed there), and are not counted.
+  Every other name at the address, and the held name anywhere else, carries on.
+  It is logged as "Holding a name at a shared address", shown on the node's
+  `/status` (`auth_block.held_names`, `holds_total`) and in
+  `fcp_sip_auth_held_names` and `fcp_sip_auth_holds_total`. An unblock of the
+  address by hand lifts its holds.
+- **Never the address:** a hold is no block. It is not recorded in the
+  history, shared with other nodes, or counted toward escalation or a deny
+  rule.
+- **A scanner is still blocked:** when `MAX_NAMES_AT_SHARED_ADDRESS` (5)
+  distinct names fail at a shared address within the window, it is blocked as
+  any address is: escalated, shared, recorded and denied after repeats. One
+  stolen password does not buy a scanner per-name counting for every name it
+  tries.
+- **Not by name:** an INVITE no trunk names (§2.3) and a request that names no
+  user still count against the address.
+- **Left as they are:** holds are per node and in memory, so a call manager
+  that restarts forgets them, and a held name may try once more on each node of
+  a cluster. They are not on the page or in the history. The fixed phone of the
+  story waits out its hold (15 minutes at first) before it signs in.
 
 ## 3. The API
 

@@ -1595,12 +1595,13 @@ async fn a_guessing_source_is_blocked_longer_each_time_it_returns() {
 }
 
 /// Challenges a source never answers block it at `max_unanswered` (30)
-/// unless something at the address signs in, which an office behind one
-/// NAT address does all day (`docs/SIGN_IN_SECURITY.md` §2.2). Once the
-/// address is blocked, everyone behind it is: the trade-off the design
-/// agreed, which an allow rule settles.
+/// when no one signs in from the address (`docs/SIGN_IN_SECURITY.md`
+/// §2.2). Where another account does — a home or an office behind one NAT
+/// address — only the failing name is held there, and everyone else at the
+/// address carries on (§2.6): D8's home address was denied for a week by a
+/// desk phone left on an old password beside an app that signed in.
 #[tokio::test]
-async fn unanswered_challenges_block_an_address_where_no_one_signs_in() {
+async fn unanswered_challenges_hold_the_name_at_a_shared_address_and_block_a_lone_one() {
     let Some(sipp) = Sipp::find() else {
         return;
     };
@@ -1612,31 +1613,53 @@ async fn unanswered_challenges_block_an_address_where_no_one_signs_in() {
     else {
         return;
     };
+    // An address no one signs in from: blocked at 30.
+    let lone = Ipv4Addr::new(127, 0, 0, 7);
+    from_source(&sipp, &stack, lone, "register_unanswered", 30, "x").await;
+    let blocked = stack.blocked().await;
+    assert_eq!(blocked.len(), 1, "{blocked:?}");
+    assert_eq!(blocked[0].0, "127.0.0.7");
+
+    // An office: Bob signs in, and a phone there never answers for Alice.
     let office = Ipv4Addr::new(127, 0, 0, 6);
-    from_source(&sipp, &stack, office, "register_unanswered", 20, "x").await;
-    // Alice signs in from the same address: the count starts again.
     stack
         .register_from(
             &sipp,
             office,
-            "alice",
-            "alice-pw",
-            "127.0.0.6:5999".parse().unwrap(),
+            "bob",
+            "bob-pw",
+            "127.0.0.6:5998".parse().unwrap(),
         )
         .await;
-    from_source(&sipp, &stack, office, "register_unanswered", 20, "x").await;
-    assert!(
-        stack.blocked().await.is_empty(),
-        "20 after a sign-in is under the limit"
-    );
-    from_source(&sipp, &stack, office, "register_unanswered", 12, "x").await;
+    from_source(&sipp, &stack, office, "register_unanswered", 32, "x").await;
     let blocked = stack.blocked().await;
-    assert_eq!(blocked.len(), 1, "{blocked:?}");
-    assert_eq!(blocked[0].0, "127.0.0.6");
+    assert!(
+        blocked.iter().all(|(source, _)| source != "127.0.0.6"),
+        "the shared address was blocked: {blocked:?}"
+    );
+    let status = stack.get("/status").await;
+    let held = &status["auth_block"]["held_names"];
+    assert_eq!(held[0]["source"], "127.0.0.6", "{status}");
+    assert_eq!(held[0]["username"], "alice", "{status}");
 
-    // Alice at that address is blocked with it; from elsewhere she is not.
-    let behind = from_source(&sipp, &stack, office, "register", 1, "alice-pw").await;
-    assert_ne!(behind.code, Some(0), "a blocked address was answered");
+    // Bob at the office carries on; Alice there is refused, even with her
+    // password, until the hold ends; Alice elsewhere is not.
+    stack
+        .register_from(
+            &sipp,
+            office,
+            "bob",
+            "bob-pw",
+            "127.0.0.6:5998".parse().unwrap(),
+        )
+        .await;
+    let held = from_source(&sipp, &stack, office, "register", 1, "alice-pw").await;
+    assert_ne!(
+        held.code,
+        Some(0),
+        "a held name signed in\n{}",
+        held.messages
+    );
     stack
         .register(
             &sipp,
@@ -1646,9 +1669,14 @@ async fn unanswered_challenges_block_an_address_where_no_one_signs_in() {
         )
         .await;
 
+    // Read last: taking the log stops the call manager.
     let log = stack.log().await;
     assert!(
         log.contains("never signed in"),
-        "the block is for unanswered challenges:\n{log}"
+        "the lone address is blocked for unanswered challenges:\n{log}"
+    );
+    assert!(
+        log.contains("Holding a name at a shared address") && log.contains("username=alice"),
+        "Alice is held at the office:\n{log}"
     );
 }

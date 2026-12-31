@@ -30,6 +30,15 @@
 //!
 //! A phone with a wrong password retries every few minutes at most, which is
 //! far below the default of 20 failures a minute.
+//!
+//! An address another account signed in from within the last day is shared
+//! — a home or an office behind one NAT — and is counted by name instead
+//! (`docs/SIGN_IN_SECURITY.md` §2.6). A phone there with an old password
+//! holds only its own name at that address: that name's requests from it
+//! are refused unread until the hold ends, while every other phone there
+//! goes on, and a hold never counts toward the address's blocks or a deny
+//! rule. Many names failing there at once is still a scanner, and blocks
+//! the address as anywhere else.
 
 use dashmap::DashMap;
 use fcp_core::sign_in_security::{
@@ -65,6 +74,13 @@ const MAX_TRACKED: usize = 100_000;
 /// Distinct usernames kept per source's window, and their longest.
 const MAX_USERNAMES: usize = 10;
 const MAX_USERNAME_LEN: usize = 64;
+
+/// How long a sign-in marks its address as shared (§2.6).
+pub const SHARED_ADDRESS_SECS: u64 = 86_400;
+
+/// Distinct names failing at a shared address within a window that make it
+/// a scanner's, blocked as any other address.
+pub const MAX_NAMES_AT_SHARED_ADDRESS: usize = 5;
 
 /// Blocks waiting for the Redis loop, at most (a node without one keeps
 /// only the latest).
@@ -121,6 +137,15 @@ pub struct AuthBlock {
     /// Blocked sources — this node's and, shared, every node's — and when
     /// each block ends.
     blocked: DashMap<IpAddr, Instant>,
+    /// When an account last signed in from each address (§2.6).
+    signed_in: DashMap<IpAddr, Instant>,
+    /// At a shared address, failures and unanswered challenges per name.
+    name_counts: DashMap<(IpAddr, String), Window>,
+    /// Names held at a shared address, and when each hold ends.
+    held: DashMap<(IpAddr, String), Instant>,
+    /// When each name was held at an address, for escalation.
+    held_before: DashMap<(IpAddr, String), Vec<Instant>>,
+    holds_total: AtomicU64,
     /// Blocks made here and not yet handed to the Redis loop.
     pending: Mutex<Vec<BlockRecord>>,
     /// Allow and deny rules (`docs/SIGN_IN_SECURITY.md` §2).
@@ -143,6 +168,11 @@ impl AuthBlock {
             unanswered: DashMap::new(),
             no_trunk: DashMap::new(),
             blocked: DashMap::new(),
+            signed_in: DashMap::new(),
+            name_counts: DashMap::new(),
+            held: DashMap::new(),
+            held_before: DashMap::new(),
+            holds_total: AtomicU64::new(0),
             pending: Mutex::new(Vec::new()),
             rules: RwLock::new(Vec::new()),
             blocks_total: AtomicU64::new(0),
@@ -247,10 +277,130 @@ impl AuthBlock {
         self.note(BlockReason::NoTrunk, ip, username, None, now)
     }
 
-    /// `ip` proved a password: whatever it left unanswered was a phone's
-    /// first request, not a probe.
-    pub fn note_signed_in(&self, ip: IpAddr) {
-        self.unanswered.remove(&unmap(ip));
+    /// `ip` proved `username`'s password: whatever it left unanswered was a
+    /// phone's first request, not a probe, and the address is shared for
+    /// the next [`SHARED_ADDRESS_SECS`] (§2.6).
+    pub fn note_signed_in(&self, ip: IpAddr, username: &str, now: Instant) {
+        let ip = unmap(ip);
+        self.unanswered.remove(&ip);
+        self.name_counts.remove(&(ip, name_key(username)));
+        if self.signed_in.len() >= MAX_TRACKED && !self.signed_in.contains_key(&ip) {
+            self.signed_in.retain(|_, at| is_recent(*at, now));
+            if self.signed_in.len() >= MAX_TRACKED {
+                return;
+            }
+        }
+        self.signed_in.insert(ip, now);
+    }
+
+    /// Whether an account signed in from `ip` lately (§2.6).
+    fn is_shared(&self, ip: IpAddr, now: Instant) -> bool {
+        self.signed_in
+            .get(&ip)
+            .is_some_and(|at| is_recent(*at, now))
+    }
+
+    /// Whether `username` is held at `ip` now (§2.6). A hold that has
+    /// ended is lifted here.
+    pub fn is_name_held(&self, ip: IpAddr, username: &str, now: Instant) -> bool {
+        let key = (unmap(ip), name_key(username));
+        let Some(until) = self.held.get(&key).map(|until| *until) else {
+            return false;
+        };
+        if now < until {
+            return true;
+        }
+        if self
+            .held
+            .remove_if(&key, |_, until| now >= *until)
+            .is_some()
+        {
+            info!(source = %key.0, username = %key.1, "A name's hold at a shared address has ended");
+        }
+        false
+    }
+
+    /// Count `name` at the shared address `ip`, and hold it there when it
+    /// reaches `max` within `window`. The address itself is never blocked
+    /// by this.
+    fn note_name(
+        &self,
+        reason: BlockReason,
+        ip: IpAddr,
+        name: String,
+        window: Duration,
+        max: u32,
+        now: Instant,
+    ) {
+        let key = (ip, name);
+        if self.name_counts.len() >= MAX_TRACKED && !self.name_counts.contains_key(&key) {
+            self.name_counts
+                .retain(|_, w| now.duration_since(w.since) < window);
+            if self.name_counts.len() >= MAX_TRACKED {
+                return;
+            }
+        }
+        let count = {
+            let mut entry = self
+                .name_counts
+                .entry(key.clone())
+                .or_insert_with(|| Window {
+                    since: now,
+                    count: 0,
+                    usernames: Vec::new(),
+                    realm: None,
+                });
+            if now.duration_since(entry.since) >= window {
+                entry.since = now;
+                entry.count = 0;
+            }
+            entry.count += 1;
+            entry.count
+        };
+        if count < max {
+            return;
+        }
+        self.name_counts.remove(&key);
+        let settings = self
+            .settings
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let keep = Duration::from_secs(settings.repeat_window_secs);
+        let repeat = {
+            let mut before = self.held_before.entry(key.clone()).or_default();
+            before.retain(|at| now.saturating_duration_since(*at) < keep);
+            let repeat = before.len() as u32;
+            before.push(now);
+            repeat
+        };
+        if self.held_before.len() > MAX_TRACKED {
+            self.held_before.retain(|_, at| {
+                at.last()
+                    .is_some_and(|t| now.saturating_duration_since(*t) < keep)
+            });
+        }
+        let hold = Duration::from_secs(
+            SipBlockSettings {
+                block_secs: self.block_secs.load(Ordering::Relaxed),
+                ..settings
+            }
+            .block_secs_for(repeat),
+        );
+        self.held.insert(key.clone(), now + hold);
+        self.holds_total.fetch_add(1, Ordering::Relaxed);
+        warn!(
+            source = %key.0,
+            username = %key.1,
+            reason = reason.as_str(),
+            count,
+            hold_secs = hold.as_secs(),
+            repeat,
+            "Holding a name at a shared address: it failed SIP authentication \
+             too often from an address other accounts sign in from; that name's \
+             requests from it are refused until the hold ends, the address is \
+             not blocked"
+        );
     }
 
     fn note(
@@ -268,6 +418,16 @@ impl AuthBlock {
             || self.rule_for(ip).is_some()
         {
             return false;
+        }
+        // A name already held at a shared address is not counted again.
+        let shared_name = username
+            .filter(|n| !n.is_empty() && reason != BlockReason::NoTrunk)
+            .filter(|_| self.is_shared(ip, now))
+            .map(name_key);
+        if let Some(name) = &shared_name {
+            if self.is_name_held(ip, name, now) {
+                return false;
+            }
         }
         let (counts, window, max) = match reason {
             BlockReason::WrongCredentials => (
@@ -326,6 +486,13 @@ impl AuthBlock {
             }
             (entry.count, entry.usernames.clone(), entry.realm.clone())
         };
+        if let Some(name) = shared_name {
+            if usernames.len() < MAX_NAMES_AT_SHARED_ADDRESS {
+                self.note_name(reason, ip, name, window, max, now);
+                return false;
+            }
+            // Many names at once: a scanner, whoever else signs in there.
+        }
         if count < max {
             return false;
         }
@@ -451,6 +618,22 @@ impl AuthBlock {
         list.sort();
         list
     }
+
+    /// The names held at shared addresses now, with the seconds left on
+    /// each (§2.6).
+    fn held_now(&self, now: Instant) -> Vec<(IpAddr, String, u64)> {
+        let mut list: Vec<_> = self
+            .held
+            .iter()
+            .filter(|entry| *entry.value() > now)
+            .map(|entry| {
+                let (ip, name) = entry.key().clone();
+                (ip, name, entry.value().duration_since(now).as_secs())
+            })
+            .collect();
+        list.sort();
+        list
+    }
 }
 
 impl AuthBlockControl for AuthBlock {
@@ -512,6 +695,9 @@ impl AuthBlockControl for AuthBlock {
         self.no_trunk.remove(&ip);
         // Lifted by someone who trusts it: its next block starts over.
         self.strikes.remove(&ip);
+        self.name_counts.retain(|(at, _), _| *at != ip);
+        self.held.retain(|(at, _), _| *at != ip);
+        self.held_before.retain(|(at, _), _| *at != ip);
         if self.blocked.remove(&ip).is_some() {
             info!(source = %ip, "A source's authentication block was lifted by hand");
         }
@@ -590,11 +776,20 @@ pub fn note_no_trunk(source: IpAddr, username: Option<&str>) {
     }
 }
 
-/// `source` proved a password: its unanswered challenges are forgotten.
-pub fn note_signed_in(source: IpAddr) {
+/// `source` proved `username`'s password: its unanswered challenges are
+/// forgotten, and the address is shared for a day (§2.6).
+pub fn note_signed_in(source: IpAddr, username: &str) {
     if let Some(guard) = installed() {
-        guard.note_signed_in(source);
+        guard.note_signed_in(source, username, Instant::now());
     }
+}
+
+/// Whether `username` is held at `source` now: its requests from there are
+/// refused unread (§2.6).
+pub fn is_name_held(source: IpAddr, username: &str) -> bool {
+    installed().is_some_and(|guard| {
+        guard.enabled() && guard.is_name_held(source, username, Instant::now())
+    })
 }
 
 /// Whether `source` is blocked now.
@@ -615,6 +810,11 @@ pub fn admit(source: IpAddr) -> bool {
 pub struct Snapshot {
     /// The sources blocked now, with the seconds left on each.
     pub blocked: Vec<(IpAddr, u64)>,
+    /// The names held at shared addresses now, with the seconds left on
+    /// each (§2.6).
+    pub held: Vec<(IpAddr, String, u64)>,
+    /// Names held since the process started.
+    pub holds_total: u64,
     /// Blocks made since the process started.
     pub blocks_total: u64,
     /// Messages dropped because their source was blocked or denied.
@@ -627,6 +827,8 @@ pub fn snapshot() -> Option<Snapshot> {
         .filter(|guard| guard.enabled())
         .map(|guard| Snapshot {
             blocked: guard.blocked_now(Instant::now()),
+            held: guard.held_now(Instant::now()),
+            holds_total: guard.holds_total.load(Ordering::Relaxed),
             blocks_total: guard.blocks_total.load(Ordering::Relaxed),
             dropped_total: guard.dropped_total.load(Ordering::Relaxed),
         })
@@ -638,6 +840,8 @@ pub fn json() -> serde_json::Value {
         None => serde_json::Value::Null,
         Some(Snapshot {
             blocked,
+            held,
+            holds_total,
             blocks_total,
             dropped_total,
         }) => serde_json::json!({
@@ -648,6 +852,15 @@ pub fn json() -> serde_json::Value {
                     "secs_left": secs_left,
                 }))
                 .collect::<Vec<_>>(),
+            "held_names": held
+                .into_iter()
+                .map(|(source, username, secs_left)| serde_json::json!({
+                    "source": source.to_string(),
+                    "username": username,
+                    "secs_left": secs_left,
+                }))
+                .collect::<Vec<_>>(),
+            "holds_total": holds_total,
             "blocks_total": blocks_total,
             "dropped_total": dropped_total,
         }),
@@ -659,6 +872,8 @@ pub fn json() -> serde_json::Value {
 pub fn prometheus(labels: &str) -> String {
     let Some(Snapshot {
         blocked,
+        held,
+        holds_total: holds,
         blocks_total: blocks,
         dropped_total: dropped,
     }) = snapshot()
@@ -674,9 +889,26 @@ pub fn prometheus(labels: &str) -> String {
          fcp_sip_auth_blocks_total{{{labels}}} {blocks}\n\
          # HELP fcp_sip_auth_blocked_dropped_total Messages dropped unread from blocked sources.\n\
          # TYPE fcp_sip_auth_blocked_dropped_total counter\n\
-         fcp_sip_auth_blocked_dropped_total{{{labels}}} {dropped}\n",
-        blocked.len()
+         fcp_sip_auth_blocked_dropped_total{{{labels}}} {dropped}\n\
+         # HELP fcp_sip_auth_held_names Names held now at addresses other accounts sign in from.\n\
+         # TYPE fcp_sip_auth_held_names gauge\n\
+         fcp_sip_auth_held_names{{{labels}}} {}\n\
+         # HELP fcp_sip_auth_holds_total Names held at addresses other accounts sign in from.\n\
+         # TYPE fcp_sip_auth_holds_total counter\n\
+         fcp_sip_auth_holds_total{{{labels}}} {holds}\n",
+        blocked.len(),
+        held.len()
     )
+}
+
+/// A name as it is counted: bounded, as the window's usernames are.
+fn name_key(name: &str) -> String {
+    name.chars().take(MAX_USERNAME_LEN).collect()
+}
+
+/// Whether a sign-in at `at` still marks its address as shared at `now`.
+fn is_recent(at: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(at) < Duration::from_secs(SHARED_ADDRESS_SECS)
 }
 
 /// An IPv4 peer on a dual-stack socket arrives mapped into IPv6.
@@ -745,7 +977,7 @@ mod tests {
         let phone = ip("203.0.113.30");
         for n in 0..10u64 {
             assert!(!guard.note_unanswered(phone, Some("alice"), t0 + Duration::from_secs(n)));
-            guard.note_signed_in(phone);
+            guard.note_signed_in(phone, "alice", t0 + Duration::from_secs(n));
         }
         assert!(!guard.is_blocked(phone, t0 + Duration::from_secs(10)));
         // A scanner probing without a password.
@@ -772,6 +1004,102 @@ mod tests {
         for _ in 0..100 {
             assert!(!off.note_unanswered(scanner, None, t0));
         }
+    }
+
+    /// D8, 2026-12-30: a desk phone at home kept an old password while the
+    /// app beside it signed in. Its challenges blocked the home address
+    /// three times and earned it a week's deny rule (§2.6).
+    #[test]
+    fn a_shared_address_holds_the_failing_name_and_not_the_address() {
+        let guard = AuthBlock::new(&SipBlockSettings {
+            max_failures: 2,
+            max_unanswered: 3,
+            block_secs: 900,
+            ..SipBlockSettings::default()
+        });
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let home = ip("203.0.113.55");
+        guard.note_signed_in(home, "bob", t0);
+        for n in 0..3 {
+            assert!(!guard.note_unanswered(home, Some("alice"), at(n)));
+        }
+        assert!(!guard.is_blocked(home, at(3)));
+        assert!(guard.admit(home, at(3)));
+        assert!(guard.is_name_held(home, "alice", at(3)));
+        assert!(!guard.is_name_held(home, "bob", at(3)));
+        assert!(
+            guard.take_new_blocks().is_empty(),
+            "a hold is no block of the address"
+        );
+        // Held, it is not counted again: the address stays open however
+        // often the phone retries.
+        for n in 0..50 {
+            assert!(!guard.note_unanswered(home, Some("alice"), at(10 + n)));
+        }
+        assert!(!guard.is_blocked(home, at(60)));
+        // Held at its third challenge, for the block's 900 s.
+        assert_eq!(guard.held_now(at(100)), vec![(home, "alice".into(), 802)]);
+        // The hold ends; the phone is still wrong, and the next is longer.
+        assert!(guard.is_name_held(home, "alice", at(901)));
+        assert!(!guard.is_name_held(home, "alice", at(902)));
+        guard.note_signed_in(home, "bob", at(902));
+        for n in 0..3 {
+            guard.note_unanswered(home, Some("alice"), at(903 + n));
+        }
+        assert!(guard.is_name_held(home, "alice", at(905 + 1799)));
+        assert!(!guard.is_name_held(home, "alice", at(905 + 1800)));
+        // Wrong passwords hold the name the same way.
+        guard.note_failure(home, Some("carol"), Some("d8"), at(3000));
+        guard.note_failure(home, Some("carol"), Some("d8"), at(3000));
+        assert!(guard.is_name_held(home, "carol", at(3001)));
+        assert!(!guard.is_blocked(home, at(3001)));
+        assert!(guard.take_new_blocks().is_empty());
+        // Lifting the address by hand lifts its holds.
+        guard.unblock(home);
+        assert!(!guard.is_name_held(home, "carol", at(3002)));
+    }
+
+    #[test]
+    fn many_names_failing_at_a_shared_address_still_block_it() {
+        let guard = AuthBlock::new(&SipBlockSettings {
+            max_unanswered: 3,
+            ..SipBlockSettings::default()
+        });
+        let t0 = Instant::now();
+        let office = ip("203.0.113.56");
+        guard.note_signed_in(office, "bob", t0);
+        let names = ["100", "101", "102", "103"];
+        for name in names {
+            assert!(!guard.note_unanswered(office, Some(name), t0));
+        }
+        assert!(!guard.is_blocked(office, t0));
+        assert!(guard.note_unanswered(office, Some("104"), t0));
+        assert!(guard.is_blocked(office, t0));
+        let made = guard.take_new_blocks();
+        assert_eq!(made.len(), 1);
+        assert_eq!(made[0].usernames, ["100", "101", "102", "103", "104"]);
+    }
+
+    #[test]
+    fn a_sign_in_marks_its_address_shared_for_a_day() {
+        let guard = AuthBlock::new(&SipBlockSettings {
+            max_unanswered: 3,
+            ..SipBlockSettings::default()
+        });
+        let t0 = Instant::now();
+        let home = ip("203.0.113.57");
+        guard.note_signed_in(home, "bob", t0);
+        let later = t0 + Duration::from_secs(SHARED_ADDRESS_SECS);
+        guard.note_unanswered(home, Some("alice"), later);
+        guard.note_unanswered(home, Some("alice"), later);
+        assert!(guard.note_unanswered(home, Some("alice"), later));
+        assert!(guard.is_blocked(home, later));
+        // A source nobody signed in from is blocked as ever.
+        let probe = ip("198.51.100.57");
+        guard.note_unanswered(probe, Some("alice"), t0);
+        guard.note_unanswered(probe, Some("alice"), t0);
+        assert!(guard.note_unanswered(probe, Some("alice"), t0));
     }
 
     #[test]
