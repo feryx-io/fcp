@@ -1581,6 +1581,36 @@ async fn device_create_normalizes_mac_and_issues_a_token() {
         .await;
     assert_eq!(collision.status, StatusCode::CONFLICT, "{}", collision.text);
 
+    // Text copied beside the address from a phone's label is refused, at
+    // creation and on an edit, rather than kept where no fetch matches it.
+    let labelled = app
+        .admin(
+            Method::POST,
+            "/api/v1/devices",
+            Some(json!({
+                "name": "Label",
+                "device_type": "desk_phone",
+                "tenant_id": app.tenant_a,
+                "mac_address": "48:25:67:b0:a9:1f\tVVX",
+            })),
+        )
+        .await;
+    assert_eq!(
+        labelled.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        labelled.text
+    );
+    assert!(
+        labelled.text.contains("is not a MAC address"),
+        "{}",
+        labelled.text
+    );
+    let edited = app
+        .patch_device(&id, json!({ "mac_address": "AA:BB:CC:DD:EE" }))
+        .await;
+    assert_eq!(edited.status, StatusCode::BAD_REQUEST, "{}", edited.text);
+
     // Listing carries the flag but never the secret.
     let list = app.admin(Method::GET, "/api/v1/devices", None).await;
     assert_eq!(list.status, StatusCode::OK, "{}", list.text);

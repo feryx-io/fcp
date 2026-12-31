@@ -28,6 +28,14 @@ https://<admin host>/provision/<key>/
   proxy) is answered 404.
 - A site's phones fetch from the site's own admin, which makes its own
   key.
+- The key is 32 hex digits. It is not a device's provisioning token
+  (`fcp_…`, §3), which a phone sends as a password and never in the URL.
+  A URL whose key matches no tenant is answered 404 and recorded
+  nowhere, as a missing file is, so a phone given the wrong one only
+  reports its files "not present".
+- A device's MAC address must be twelve hex digits, with `:`, `-` or `.`
+  between them or none (v0.25.918); anything else is refused with a 400,
+  since no phone's fetch could match it.
 
 ## 2. File names
 

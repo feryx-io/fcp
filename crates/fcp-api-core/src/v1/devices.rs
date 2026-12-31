@@ -196,6 +196,23 @@ fn normalize_optional_string(value: String) -> Option<String> {
     }
 }
 
+/// A MAC address as given, trimmed, or a 400 when it is not twelve hex
+/// digits (with `:`, `-` or `.` between them, or none): text copied from a
+/// phone's label beside the address is refused rather than kept, where no
+/// phone's fetch could ever match it. Empty is none.
+fn checked_mac_address(mac_address: String) -> Result<Option<String>, ApiError> {
+    let Some(mac_address) = normalize_optional_string(mac_address) else {
+        return Ok(None);
+    };
+    if fcp_core::provisioning::mac_of(&mac_address).is_none() {
+        return Err(ApiError::BadRequest(format!(
+            "`{}` is not a MAC address: give twelve hex digits, such as 48:25:67:b0:a9:1f",
+            mac_address.escape_debug()
+        )));
+    }
+    Ok(Some(mac_address))
+}
+
 fn normalize_mac_address(mac_address: &str) -> String {
     mac_address.replace([':', '-', '.'], "").to_lowercase()
 }
@@ -826,7 +843,10 @@ pub async fn create_device(
         device.owner_user_id = Some(owner_in_tenant(storage, &tenant.0, &owner_id_str).await?);
     }
 
-    device.mac_address = req.mac_address.and_then(normalize_optional_string);
+    device.mac_address = match req.mac_address {
+        Some(mac_address) => checked_mac_address(mac_address)?,
+        None => None,
+    };
     device.model = req.model;
     device.vendor = match req.vendor {
         Some(v) => parse_vendor(&v)?,
@@ -1011,7 +1031,7 @@ pub async fn update_device(
     }
 
     if let Some(mac_address) = req.mac_address {
-        let mac_address = normalize_optional_string(mac_address);
+        let mac_address = checked_mac_address(mac_address)?;
         if let Some(ref mac_address) = mac_address {
             let normalized_mac = normalize_mac_address(mac_address);
             ensure_mac_available(storage, &normalized_mac, Some(&id)).await?;
@@ -2050,4 +2070,36 @@ pub async fn resync_device(
         device_id: device.id.to_string(),
         sent,
     }))
+}
+
+#[cfg(test)]
+mod mac_tests {
+    use super::checked_mac_address;
+
+    #[test]
+    fn a_mac_is_twelve_hex_digits_with_or_without_separators() {
+        for good in [
+            "48:25:67:b0:a9:1f",
+            "48-25-67-B0-A9-1F",
+            "4825.67b0.a91f",
+            "482567b0a91f",
+            " 48:25:67:b0:a9:1f ",
+        ] {
+            assert_eq!(
+                checked_mac_address(good.to_string()).unwrap().as_deref(),
+                Some(good.trim()),
+                "{good}"
+            );
+        }
+        assert_eq!(checked_mac_address("  ".to_string()).unwrap(), None);
+        // What a label copied beside the address gave on D8.
+        for bad in [
+            "48:25:67:b0:a9:1f\tVVX",
+            "48:25:67:b0:a9",
+            "48:25:67:b0:a9:1g",
+            "phone",
+        ] {
+            assert!(checked_mac_address(bad.to_string()).is_err(), "{bad:?}");
+        }
+    }
 }
