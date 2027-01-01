@@ -2233,6 +2233,27 @@ pub trait DeviceStore: Send + Sync {
         }
         Ok(())
     }
+
+    /// What a phone reported of itself when it fetched, kept where the
+    /// device has none: its vendor and model, and the catalog entry they
+    /// name (`docs/PHONE_MODELS.md` §3.5). Nothing else changes. Whether
+    /// anything did.
+    async fn note_reported_model(
+        &self,
+        id: &crate::DeviceId,
+        vendor: Option<crate::config_template::PhoneVendor>,
+        model: &str,
+    ) -> Result<bool> {
+        match self.get_device(id).await? {
+            Some(mut device) if device.model.is_none() => {
+                device.model = Some(model.to_string());
+                device.vendor = device.vendor.or(vendor);
+                self.put_device(device).await?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
 }
 
 /// SIP trunk storage operations.
@@ -5631,6 +5652,17 @@ impl DeviceStore for DynStorage {
     ) -> Result<()> {
         self.device_store
             .record_device_registration(id, update)
+            .await
+    }
+
+    async fn note_reported_model(
+        &self,
+        id: &crate::DeviceId,
+        vendor: Option<crate::config_template::PhoneVendor>,
+        model: &str,
+    ) -> Result<bool> {
+        self.device_store
+            .note_reported_model(id, vendor, model)
             .await
     }
 }

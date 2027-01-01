@@ -35,6 +35,10 @@ class PendingDeviceResponse:
             vendor (None | str | Unset):
             model (None | str | Unset):
             firmware (None | str | Unset):
+            phone_model_id (None | str | Unset): The catalog entry its vendor and model name, which a claim gives
+                the device; unset when the catalog has none (`docs/PHONE_MODELS.md`
+                §3.5): add it to the catalog, or claim it with its model as text.
+            phone_model (None | str | Unset):
      """
 
     mac_address: str
@@ -46,6 +50,8 @@ class PendingDeviceResponse:
     vendor: None | str | Unset = UNSET
     model: None | str | Unset = UNSET
     firmware: None | str | Unset = UNSET
+    phone_model_id: None | str | Unset = UNSET
+    phone_model: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -91,6 +97,18 @@ class PendingDeviceResponse:
         else:
             firmware = self.firmware
 
+        phone_model_id: None | str | Unset
+        if isinstance(self.phone_model_id, Unset):
+            phone_model_id = UNSET
+        else:
+            phone_model_id = self.phone_model_id
+
+        phone_model: None | str | Unset
+        if isinstance(self.phone_model, Unset):
+            phone_model = UNSET
+        else:
+            phone_model = self.phone_model
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -110,6 +128,10 @@ class PendingDeviceResponse:
             field_dict["model"] = model
         if firmware is not UNSET:
             field_dict["firmware"] = firmware
+        if phone_model_id is not UNSET:
+            field_dict["phone_model_id"] = phone_model_id
+        if phone_model is not UNSET:
+            field_dict["phone_model"] = phone_model
 
         return field_dict
 
@@ -182,6 +204,26 @@ class PendingDeviceResponse:
         firmware = _parse_firmware(d.pop("firmware", UNSET))
 
 
+        def _parse_phone_model_id(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        phone_model_id = _parse_phone_model_id(d.pop("phone_model_id", UNSET))
+
+
+        def _parse_phone_model(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        phone_model = _parse_phone_model(d.pop("phone_model", UNSET))
+
+
         pending_device_response = cls(
             mac_address=mac_address,
             first_seen=first_seen,
@@ -192,6 +234,8 @@ class PendingDeviceResponse:
             vendor=vendor,
             model=model,
             firmware=firmware,
+            phone_model_id=phone_model_id,
+            phone_model=phone_model,
         )
 
 

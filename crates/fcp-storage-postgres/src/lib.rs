@@ -4865,7 +4865,36 @@ impl DeviceStore for PostgresStorage {
         .bind(&update.push_provider)
         .execute(self.writes())
         .await?;
+        // The model it reported, matched to the catalog (docs/PHONE_MODELS.md
+        // §3.5). Never fails the registration.
+        if update.model.is_some() {
+            if let Err(e) = self.match_device_phone_model(&id.to_string()).await {
+                tracing::warn!(device_id = %id, error = %e, "Could not match a device's model");
+            }
+        }
         Ok(())
+    }
+
+    async fn note_reported_model(
+        &self,
+        id: &DeviceId,
+        vendor: Option<fcp_core::config_template::PhoneVendor>,
+        model: &str,
+    ) -> Result<bool> {
+        let done = sqlx::query(
+            "UPDATE devices SET model = $3, vendor = COALESCE(vendor, $2), updated_at = now()
+             WHERE id = $1 AND model IS NULL",
+        )
+        .bind(id.to_string())
+        .bind(vendor.map(|v| v.to_string()))
+        .bind(model)
+        .execute(self.writes())
+        .await?;
+        if done.rows_affected() == 0 {
+            return Ok(false);
+        }
+        self.match_device_phone_model(&id.to_string()).await?;
+        Ok(true)
     }
 
     async fn get_device_by_mac_address(&self, mac_address: &str) -> Result<Option<Device>> {

@@ -298,13 +298,18 @@ either. The newest 1000 per tenant are kept.
 
 - `GET /api/v1/provisioning/pending` (`device_read`), or *Phones waiting
   to be claimed* on the Devices page, lists them, the most recently seen
-  first.
+  first, each with the catalog entry its vendor and model name
+  (`phone_model_id`, `phone_model`; §5.1), or none. One the catalog lacks
+  is still claimable, and the page offers **Add to catalog** with what it
+  reported as the name and first alias.
 - `POST /api/v1/provisioning/pending/{mac}/claim` (`device_create`) makes
   one a device in one step: its vendor, model and firmware as it gave
   them, a name (unset: vendor, model and MAC), an owner (`owner_user_id`
   or `owner_username`), a template (unset: picked by vendor and model),
-  a location. The answer is the device with its provisioning token, shown
-  once. On its next fetch the phone gets its configuration.
+  a location, and its catalog entry (`phone_model_id`; unset: the one its
+  vendor and model name, whose line keys, BLF and video it takes). The
+  answer is the device with its provisioning token, shown once. On its
+  next fetch the phone gets its configuration.
 - `DELETE /api/v1/provisioning/pending/{mac}` (`device_delete`) forgets
   one; it comes back if it asks again.
 - A device made or changed to have a pending phone's MAC takes it off the
@@ -328,10 +333,13 @@ by MAC:
 
 Each row has `mac_address` and optionally `name`, `model`, `vendor`,
 `device_type` (`desk_phone` unless given), `owner_user_id` or
-`owner_username`, `config_template_id` and `location_id`. Every row is
-checked before any device is made: a MAC that is malformed, in the file
-twice or already a device's, an owner, template or location the tenant
-does not have. One fault and nothing is made; the answer is a 400 naming
+`owner_username`, `config_template_id`, `location_id` and
+`phone_model_id`. A row's catalog entry is the one it names, else the one
+its `vendor` and `model` name (§5.1); the device takes its vendor and its
+line keys, BLF and video. Every row is checked before any device is made:
+a MAC that is malformed, in the file twice or already a device's, an
+owner, template or location the tenant does not have, a catalog entry of
+another vendor than the row's. One fault and nothing is made; the answer is a 400 naming
 each faulty row. Otherwise every device is made, each with a provisioning
 token shown once in the answer (`created`), and each MAC leaves the
 pending list.
@@ -348,7 +356,10 @@ When a phone registers, the call manager (or registrar) that takes the
 REGISTER writes it on its device: `registration_state`, `last_registration`,
 `last_ip_address` (the contact's host and port) and `user_agent`, and from
 the User-Agent the `firmware_version` it runs, and the `vendor` and `model`
-where the device has none. A de-REGISTER writes `unregistered`.
+where the device has none, with the catalog entry that model names where
+the device has none (§5.1; its capabilities stay its own). A provisioning
+fetch does the same for a device with no model. A de-REGISTER writes
+`unregistered`.
 
 The device is the one whose own credentials the phone used; else the one
 whose MAC its REGISTER's User-Agent carries; else, among the devices of

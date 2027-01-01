@@ -20663,6 +20663,202 @@ async fn the_platform_templates_are_the_platform_administrators() {
     app.finish().await;
 }
 
+/// What a phone reports of itself names its catalog entry: a pending phone
+/// and its claim, an import's rows, a device's fetch and its registration
+/// (`docs/PHONE_MODELS.md` §3.5, phase M3).
+#[tokio::test]
+async fn a_phone_is_matched_to_the_catalog_by_what_it_reports() {
+    let app = require_app!();
+    let key = app.provisioning_key().await;
+    let fetch = |file: String, ua: &'static str| {
+        let app = &app;
+        let key = key.clone();
+        async move {
+            app.send(
+                Method::GET,
+                &format!("/provision/{key}/{file}"),
+                &[("x-forwarded-proto", "https"), ("user-agent", ua)],
+                None,
+            )
+            .await
+        }
+    };
+    let catalog = app
+        .admin(Method::GET, "/api/v1/phone-models", None)
+        .await
+        .json
+        .as_array()
+        .unwrap()
+        .clone();
+    let entry = |vendor: &str, name: &str| {
+        catalog
+            .iter()
+            .find(|m| m["vendor"] == vendor && m["name"] == name)
+            .unwrap_or_else(|| panic!("{vendor} {name} is in the catalog"))
+            .clone()
+    };
+    let t54w = entry("yealink", "T54W");
+    let vvx250 = entry("polycom", "VVX 250");
+    let d785 = entry("snom", "D785");
+
+    // Pending: one the catalog knows, one it does not.
+    assert_eq!(
+        fetch(
+            "805ec0a1b2c3.cfg".into(),
+            "Yealink SIP-T54W 96.86.0.70 80:5e:c0:a1:b2:c3"
+        )
+        .await
+        .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        fetch(
+            "805ec0a1b2c4.cfg".into(),
+            "Yealink SIP-T99Z 96.86.0.70 80:5e:c0:a1:b2:c4"
+        )
+        .await
+        .status,
+        StatusCode::NOT_FOUND
+    );
+    let pending = app
+        .admin(Method::GET, "/api/v1/provisioning/pending", None)
+        .await;
+    let pending = pending.json.as_array().unwrap();
+    let known = pending
+        .iter()
+        .find(|p| p["mac_address"] == "805ec0a1b2c3")
+        .unwrap();
+    assert_eq!(known["phone_model"], "T54W");
+    assert_eq!(known["phone_model_id"], t54w["id"]);
+    let unknown = pending
+        .iter()
+        .find(|p| p["mac_address"] == "805ec0a1b2c4")
+        .unwrap();
+    assert_eq!(unknown["model"], "T99Z");
+    assert_eq!(unknown["phone_model"], Value::Null);
+
+    // Claimed: the entry and its defaults; the model as the phone spells it.
+    let claimed = app
+        .admin(
+            Method::POST,
+            "/api/v1/provisioning/pending/80:5e:c0:a1:b2:c3/claim",
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(claimed.status, StatusCode::CREATED, "{}", claimed.text);
+    assert_eq!(claimed.json["phone_model_id"], t54w["id"]);
+    assert_eq!(claimed.json["max_lines"], t54w["line_keys"]);
+    assert_eq!(claimed.json["supports_blf"], t54w["blf"]);
+    // Not in the catalog: claimable, its model kept as text.
+    let other = app
+        .admin(
+            Method::POST,
+            "/api/v1/provisioning/pending/80:5e:c0:a1:b2:c4/claim",
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(other.status, StatusCode::CREATED, "{}", other.text);
+    assert_eq!(other.json["phone_model_id"], Value::Null);
+    assert_eq!(other.json["model"], "T99Z");
+
+    // Imported: by spelling, and by entry; a named entry of another vendor
+    // refuses the whole file.
+    let refused = app
+        .admin(
+            Method::POST,
+            "/api/v1/devices/import",
+            Some(json!({"devices": [
+                {"mac_address": "00:04:f2:a1:b2:c5", "model": "VVX_250", "vendor": "polycom"},
+                {"mac_address": "00:04:13:a1:b2:c6", "vendor": "yealink", "phone_model_id": d785["id"]},
+            ]})),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.text);
+    assert!(refused.text.contains("row 2"), "{}", refused.text);
+    let imported = app
+        .admin(
+            Method::POST,
+            "/api/v1/devices/import",
+            Some(json!({"devices": [
+                {"mac_address": "00:04:f2:a1:b2:c5", "model": "VVX_250", "vendor": "polycom"},
+                {"mac_address": "00:04:13:a1:b2:c6", "phone_model_id": d785["id"]},
+            ]})),
+        )
+        .await;
+    assert_eq!(imported.status, StatusCode::CREATED, "{}", imported.text);
+    let created = imported.json["created"].as_array().unwrap();
+    assert_eq!(created[0]["phone_model_id"], vvx250["id"]);
+    assert_eq!(created[0]["model"], "VVX_250");
+    assert_eq!(created[1]["phone_model_id"], d785["id"]);
+    assert_eq!(created[1]["model"], "D785");
+    assert_eq!(created[1]["vendor"], "snom");
+
+    // A device made with a MAC and no model is what its phone says at its
+    // fetch; its capabilities stay its own.
+    let bare = app
+        .admin(
+            Method::POST,
+            "/api/v1/devices",
+            Some(json!({
+                "name": "Bare",
+                "device_type": "desk_phone",
+                "mac_address": "80:5e:c0:a1:b2:c7",
+                "max_lines": 1,
+            })),
+        )
+        .await;
+    assert_eq!(bare.status, StatusCode::CREATED, "{}", bare.text);
+    assert_eq!(bare.json["phone_model_id"], Value::Null);
+    let bare_id = bare.json["id"].as_str().unwrap().to_string();
+    fetch(
+        "805ec0a1b2c7.cfg".into(),
+        "Yealink SIP-T54W 96.86.0.70 80:5e:c0:a1:b2:c7",
+    )
+    .await;
+    let seen = app
+        .admin(Method::GET, &format!("/api/v1/devices/{bare_id}"), None)
+        .await;
+    assert_eq!(seen.json["model"], "T54W", "{}", seen.text);
+    assert_eq!(seen.json["phone_model_id"], t54w["id"]);
+    assert_eq!(seen.json["max_lines"], 1);
+
+    // And at its registration.
+    let registered = app
+        .admin(
+            Method::POST,
+            "/api/v1/devices",
+            Some(json!({"name": "Registers", "device_type": "desk_phone"})),
+        )
+        .await;
+    let registered_id = registered.json["id"].as_str().unwrap().to_string();
+    app.storage
+        .record_device_registration(
+            &registered_id.parse().unwrap(),
+            &fcp_core::device::DeviceRegistrationUpdate {
+                state: fcp_core::device::RegistrationState::Registered,
+                at: SystemTime::now(),
+                address: Some("192.0.2.11:5060".to_string()),
+                user_agent: Some("snomD785/10.1.33.33".to_string()),
+                vendor: Some(fcp_core::config_template::PhoneVendor::Snom),
+                model: Some("D785".to_string()),
+                firmware: None,
+                push_provider: None,
+            },
+        )
+        .await
+        .unwrap();
+    let seen = app
+        .admin(
+            Method::GET,
+            &format!("/api/v1/devices/{registered_id}"),
+            None,
+        )
+        .await;
+    assert_eq!(seen.json["phone_model_id"], d785["id"], "{}", seen.text);
+
+    app.finish().await;
+}
+
 /// The platform's catalog is a platform administrator's alone, and what
 /// it adds every tenant sees at once.
 #[tokio::test]
