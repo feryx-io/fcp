@@ -12500,6 +12500,260 @@
         }
       }
     },
+    "/api/v1/config-templates/{id}/copy": {
+      "post": {
+        "tags": [
+          "config_templates"
+        ],
+        "summary": "POST /api/v1/config-templates/:id/copy — the tenant's own copy of a\nplatform template, which its phones get in its place until the copy is\ndeleted (`docs/PHONE_MODELS.md` §3.4).",
+        "operationId": "config_templates_copy",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigTemplateResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/config-templates": {
+      "get": {
+        "tags": [
+          "config_templates"
+        ],
+        "summary": "GET /api/v1/system/config-templates — the platform's templates.",
+        "operationId": "config_templates_list_platform",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ConfigTemplateResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "config_templates"
+        ],
+        "summary": "POST /api/v1/system/config-templates — a platform template, offered to\nevery tenant at once.",
+        "operationId": "config_templates_create_platform",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateConfigTemplateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigTemplateResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/config-templates/{id}": {
+      "delete": {
+        "tags": [
+          "config_templates"
+        ],
+        "summary": "DELETE /api/v1/system/config-templates/:id — a platform template no\ndevice or model names. Tenants' copies of it become their own. A\nbuilt-in starter is kept.",
+        "operationId": "config_templates_delete_platform",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "config_templates"
+        ],
+        "summary": "PATCH /api/v1/system/config-templates/:id — change a platform template\nfor every tenant without a copy. A starter changed here is no longer\nbrought up to later releases' starter until it is reset.",
+        "operationId": "config_templates_update_platform",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateConfigTemplateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigTemplateResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/config-templates/{id}/reset": {
+      "post": {
+        "tags": [
+          "config_templates"
+        ],
+        "summary": "POST /api/v1/system/config-templates/:id/reset — a starter put back to\nthis release's, and brought up to later releases' again.",
+        "operationId": "config_templates_reset_platform",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigTemplateResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/locations": {
       "get": {
         "tags": [
@@ -37067,7 +37321,7 @@
         "description": "Config template response.",
         "required": [
           "id",
-          "tenant_id",
+          "platform",
           "name",
           "vendor",
           "template_body",
@@ -37079,7 +37333,29 @@
             "type": "string"
           },
           "tenant_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Unset for a platform template (`docs/PHONE_MODELS.md` §3.4)."
+          },
+          "platform": {
+            "type": "boolean",
+            "description": "The platform's, offered to every tenant: read-only to a tenant,\nwhich copies it to change it."
+          },
+          "overrides": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a tenant's copy, the platform template it stands in for.\nDeleting the copy restores the platform's."
+          },
+          "builtin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a platform template seeded from a built-in starter, its vendor."
           },
           "name": {
             "type": "string"
@@ -47152,7 +47428,7 @@
               "description": "Config template response.",
               "required": [
                 "id",
-                "tenant_id",
+                "platform",
                 "name",
                 "vendor",
                 "template_body",
@@ -47164,7 +47440,29 @@
                   "type": "string"
                 },
                 "tenant_id": {
-                  "type": "string"
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Unset for a platform template (`docs/PHONE_MODELS.md` §3.4)."
+                },
+                "platform": {
+                  "type": "boolean",
+                  "description": "The platform's, offered to every tenant: read-only to a tenant,\nwhich copies it to change it."
+                },
+                "overrides": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "For a tenant's copy, the platform template it stands in for.\nDeleting the copy restores the platform's."
+                },
+                "builtin": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "For a platform template seeded from a built-in starter, its vendor."
                 },
                 "name": {
                   "type": "string"

@@ -373,6 +373,19 @@ export const configTemplates = {
   /** A body rendered against sample values. */
   preview: (template_body: string, vendor?: string) =>
     apiClient.post<PreviewTemplateResponse>('/config-templates/preview', { template_body, vendor }),
+  /** The tenant's copy of a platform template, used in its place (docs/PHONE_MODELS.md §3.4). */
+  copy: (id: string) => apiClient.post<ConfigTemplate>(`/config-templates/${encodeURIComponent(id)}/copy`),
+  /** The platform's templates, a platform administrator's. */
+  platform: {
+    list: () => apiClient.getAll<ConfigTemplate>('/system/config-templates'),
+    create: (data: CreateConfigTemplateRequest) =>
+      apiClient.post<ConfigTemplate>('/system/config-templates', data),
+    update: (id: string, data: UpdateConfigTemplateRequest) =>
+      apiClient.patch<ConfigTemplate>(`/system/config-templates/${encodeURIComponent(id)}`, data),
+    reset: (id: string) =>
+      apiClient.post<ConfigTemplate>(`/system/config-templates/${encodeURIComponent(id)}/reset`),
+    delete: (id: string) => apiClient.delete<void>(`/system/config-templates/${encodeURIComponent(id)}`),
+  },
 }
 
 export const provisioning = {

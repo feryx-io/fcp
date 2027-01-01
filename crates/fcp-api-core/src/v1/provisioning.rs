@@ -85,7 +85,7 @@ pub(crate) async fn choose_template(
         .config_template_store()
         .ok_or_else(|| ApiError::Internal("Config template store not configured".into()))?;
     let templates = template_store
-        .list_config_templates(&device.tenant_id)
+        .templates_for_tenant(&device.tenant_id)
         .await
         .map_err(internal)?;
     let entry = match (

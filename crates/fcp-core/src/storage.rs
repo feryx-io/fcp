@@ -2453,8 +2453,44 @@ pub trait ConfigTemplateStore: Send + Sync {
         template: crate::config_template::ConfigTemplate,
     ) -> Result<()>;
 
-    /// Delete a config template by ID.
+    /// Delete a config template by ID. A platform template's copies become
+    /// their tenants' own.
     async fn delete_config_template(&self, id: &crate::ConfigTemplateId) -> Result<()>;
+
+    /// The platform's templates (`docs/PHONE_MODELS.md` §3.4).
+    async fn list_platform_config_templates(
+        &self,
+    ) -> Result<Vec<crate::config_template::ConfigTemplate>> {
+        Ok(Vec::new())
+    }
+
+    /// The templates a tenant has: its own, then the platform's it has not
+    /// overridden.
+    async fn templates_for_tenant(
+        &self,
+        tenant_id: &crate::TenantId,
+    ) -> Result<Vec<crate::config_template::ConfigTemplate>> {
+        let platform = self.list_platform_config_templates().await?;
+        let own = self.list_config_templates(tenant_id).await?;
+        Ok(crate::config_template::templates_for_tenant(platform, own))
+    }
+
+    /// How many devices and phone models, in any tenant, name the template.
+    async fn count_config_template_uses(&self, _id: &crate::ConfigTemplateId) -> Result<u64> {
+        Ok(0)
+    }
+
+    /// Moves what names `from` (devices, phone models and overrides of
+    /// them) to `to`, in the tenant: a restored copy's devices to the
+    /// platform's template.
+    async fn rename_config_template_uses(
+        &self,
+        _tenant_id: &crate::TenantId,
+        _from: &crate::ConfigTemplateId,
+        _to: &crate::ConfigTemplateId,
+    ) -> Result<u64> {
+        Ok(0)
+    }
 }
 
 /// Site location storage operations.

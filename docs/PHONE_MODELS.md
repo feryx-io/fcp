@@ -1,6 +1,6 @@
 # Phone models: a catalog for the platform and each tenant
 
-Designed 2026-12-31. Status: agreed 2027-01-01 on every recommendation (§9); M1 done (v0.25.920).
+Designed 2026-12-31. Status: agreed 2027-01-01 on every recommendation (§9); M1 done (v0.25.920), M2 done (v0.25.921).
 
 ## 1. What happened
 
@@ -182,6 +182,17 @@ One migration, run once:
 - **M2**: platform templates. Nullable `tenant_id`, the starters seeded
   once, overrides and Restore, the template pick of §3.3 reading the
   model's template, the Phone templates page.
+  Done in v0.25.921: migration 213 (`config_templates.tenant_id` nullable,
+  `overrides` set to null when the platform's is deleted, `builtin` and
+  `builtin_body`), the starters seeded by the store at start and brought up
+  to each release's while unchanged, `templates_for_tenant` (its own, then
+  the platform's it has not copied; at a tie its own first), a device or
+  model naming a platform template getting the tenant's copy,
+  `/config-templates/{id}/copy`, Restore moving what named the copy back,
+  `/api/v1/system/config-templates` with reset, platform models naming
+  platform templates, and the Phone templates page's origins, Copy to edit,
+  Restore and platform view. A tenant's copy reaches a site as the site's
+  own until M4.
 - **M3**: matching what phones report. Pending phones, imports and claims
   matched by alias, and "Add to catalog".
 - **M4**: sites. Both tables journaled and synced, and refused at a

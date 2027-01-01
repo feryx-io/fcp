@@ -345,26 +345,34 @@ test('a phone template is made, changed and deleted', async ({ page, api }) => {
   await expect.poll(async () => find(api, '/api/v1/config-templates', 'id', made!.id)).toBeUndefined()
 })
 
-test('a phone template is made from a starter and deleted', async ({ page, api }) => {
-  // A vendor with one starter: the one its button makes.
-  const library = await all(api, '/api/v1/config-templates/library')
-  const have = new Set((await all(api, '/api/v1/config-templates')).map((t) => t.name))
-  const starter = library.find(
-    (l) => library.filter((o) => o.vendor === l.vendor).length === 1 && !have.has(l.name),
+test("a platform starter is copied to edit, then restored", async ({ page, api }) => {
+  // The starters are the platform's templates (docs/PHONE_MODELS.md §3.4):
+  // a tenant reads them, copies one to change it, and deletes the copy to
+  // have the platform's again.
+  const listed = await all(api, '/api/v1/config-templates')
+  const names = listed.map((t) => t.name)
+  const starter = listed.find(
+    (t) => t.platform && t.builtin && names.filter((n) => n === t.name).length === 1,
   )
-  expect(starter, 'a starter not yet made').toBeTruthy()
+  expect(starter, 'a starter this tenant has not copied').toBeTruthy()
 
   await page.goto('/admin/templates')
   await settled(page)
-  await page.getByTitle(starter!.description, { exact: true }).click()
-  await expect.poll(async () => (await find(api, '/api/v1/config-templates', 'name', starter!.name))?.vendor).toBe(starter!.vendor)
-  const made = await find(api, '/api/v1/config-templates', 'name', starter!.name)
-  expect(made!.template_body).toBe(starter!.template_body)
-  // Made once: its button is off while the copy is kept.
-  await expect(page.getByTitle(starter!.description, { exact: true })).toBeDisabled()
+  const platformRow = await row(page, starter!.name)
+  await expect(platformRow).toContainText('Platform')
+  await expect(platformRow.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0)
+  await platformRow.getByRole('button', { name: 'Copy to edit', exact: true }).click()
+  await expect
+    .poll(async () => (await all(api, '/api/v1/config-templates')).find((t) => t.overrides === starter!.id)?.name)
+    .toBe(starter!.name)
+  const copy = (await all(api, '/api/v1/config-templates')).find((t) => t.overrides === starter!.id)!
+  expect(copy.template_body).toBe(starter!.template_body)
+  const copied = await row(page, starter!.name)
+  await expect(copied).toContainText('Platform, copied')
 
   acceptConfirm(page)
-  await (await row(page, starter!.name)).getByRole('button', { name: 'Delete', exact: true }).click()
-  await expect.poll(async () => find(api, '/api/v1/config-templates', 'id', made!.id)).toBeUndefined()
-  await expect(page.getByTitle(starter!.description, { exact: true })).toBeEnabled()
+  await copied.getByRole('button', { name: 'Restore', exact: true }).click()
+  await expect.poll(async () => find(api, '/api/v1/config-templates', 'id', copy.id)).toBeUndefined()
+  await expect(await row(page, starter!.name)).toContainText('Platform')
+  await expect(await row(page, starter!.name)).not.toContainText('copied')
 })

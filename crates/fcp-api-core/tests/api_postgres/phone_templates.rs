@@ -20,6 +20,9 @@ async fn a_phone_template_is_changed_and_not_deleted_from_under_a_phone() {
         .as_array()
         .unwrap()
         .iter()
+        // The platform's starters are every tenant's (docs/PHONE_MODELS.md
+        // §3.4); of the tenants', only its own.
+        .filter(|t| t["platform"] == false)
         .map(|t| t["id"].as_str().unwrap())
         .collect();
     assert_eq!(ids, vec![template.as_str()], "{}", listed.text);

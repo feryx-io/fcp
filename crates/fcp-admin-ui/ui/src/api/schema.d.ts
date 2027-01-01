@@ -4071,6 +4071,94 @@ export interface paths {
         patch: operations["config_templates_update_config_template"];
         trace?: never;
     };
+    "/api/v1/config-templates/{id}/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /api/v1/config-templates/:id/copy — the tenant's own copy of a
+         *     platform template, which its phones get in its place until the copy is
+         *     deleted (`docs/PHONE_MODELS.md` §3.4).
+         */
+        post: operations["config_templates_copy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/config-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/system/config-templates — the platform's templates. */
+        get: operations["config_templates_list_platform"];
+        put?: never;
+        /**
+         * POST /api/v1/system/config-templates — a platform template, offered to
+         *     every tenant at once.
+         */
+        post: operations["config_templates_create_platform"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/config-templates/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * DELETE /api/v1/system/config-templates/:id — a platform template no
+         *     device or model names. Tenants' copies of it become their own. A
+         *     built-in starter is kept.
+         */
+        delete: operations["config_templates_delete_platform"];
+        options?: never;
+        head?: never;
+        /**
+         * PATCH /api/v1/system/config-templates/:id — change a platform template
+         *     for every tenant without a copy. A starter changed here is no longer
+         *     brought up to later releases' starter until it is reset.
+         */
+        patch: operations["config_templates_update_platform"];
+        trace?: never;
+    };
+    "/api/v1/system/config-templates/{id}/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /api/v1/system/config-templates/:id/reset — a starter put back to
+         *     this release's, and brought up to later releases' again.
+         */
+        post: operations["config_templates_reset_platform"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/locations": {
         parameters: {
             query?: never;
@@ -11304,7 +11392,20 @@ export interface components {
         /** @description Config template response. */
         ConfigTemplateResponse: {
             id: string;
-            tenant_id: string;
+            /** @description Unset for a platform template (`docs/PHONE_MODELS.md` §3.4). */
+            tenant_id?: string | null;
+            /**
+             * @description The platform's, offered to every tenant: read-only to a tenant,
+             *     which copies it to change it.
+             */
+            platform: boolean;
+            /**
+             * @description For a tenant's copy, the platform template it stands in for.
+             *     Deleting the copy restores the platform's.
+             */
+            overrides?: string | null;
+            /** @description For a platform template seeded from a built-in starter, its vendor. */
+            builtin?: string | null;
             name: string;
             vendor: string;
             model_pattern?: string | null;
@@ -14707,7 +14808,20 @@ export interface components {
         Page_ConfigTemplateResponse: {
             data: {
                 id: string;
-                tenant_id: string;
+                /** @description Unset for a platform template (`docs/PHONE_MODELS.md` §3.4). */
+                tenant_id?: string | null;
+                /**
+                 * @description The platform's, offered to every tenant: read-only to a tenant,
+                 *     which copies it to change it.
+                 */
+                platform: boolean;
+                /**
+                 * @description For a tenant's copy, the platform template it stands in for.
+                 *     Deleting the copy restores the platform's.
+                 */
+                overrides?: string | null;
+                /** @description For a platform template seeded from a built-in starter, its vendor. */
+                builtin?: string | null;
                 name: string;
                 vendor: string;
                 model_pattern?: string | null;
@@ -32885,6 +32999,197 @@ export interface operations {
                 "application/json": components["schemas"]["UpdateConfigTemplateRequest"];
             };
         };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigTemplateResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    config_templates_copy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigTemplateResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    config_templates_list_platform: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ConfigTemplateResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    config_templates_create_platform: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateConfigTemplateRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigTemplateResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    config_templates_delete_platform: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    config_templates_update_platform: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateConfigTemplateRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigTemplateResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    config_templates_reset_platform: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description OK */
             200: {

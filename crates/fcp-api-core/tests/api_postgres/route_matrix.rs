@@ -958,8 +958,10 @@ fn not_cross_tenant(method: &str, path: &str) -> Option<&'static str> {
     if path.starts_with("/system/snmp/") {
         return Some("the platform's SNMP destinations and alarms (docs/SNMP.md): no tenant's");
     }
-    if path.starts_with("/system/phone-models/") {
-        return Some("the platform's phone models (docs/PHONE_MODELS.md): no tenant's");
+    if path.starts_with("/system/phone-models/") || path.starts_with("/system/config-templates/") {
+        return Some(
+            "the platform's phone models and templates (docs/PHONE_MODELS.md): no tenant's",
+        );
     }
     if path.starts_with("/system/speech/caps/") {
         return Some("a platform provider's default cap, by the provider's name: no tenant's");

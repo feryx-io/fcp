@@ -1451,7 +1451,8 @@ async fn slice_of(state: &LinkState, tenant: &TenantId) -> Result<Vec<SyncItem>>
     }
     if let Some(templates) = storage.config_template_store() {
         for c in templates.list_config_templates(tenant).await? {
-            items.push(item("config_templates", &c.id, &c)?);
+            let id = c.id;
+            items.push(item("config_templates", &id, &for_site(c))?);
         }
     }
     for m in storage.list_meetings(tenant).await? {
@@ -1716,9 +1717,10 @@ async fn object_now(
             _ => None,
         },
         "config_templates" => match (storage.config_template_store(), id.parse()) {
-            (Some(templates), Ok(id)) => {
-                same_tenant!(templates.get_config_template(&id).await?)
-            }
+            (Some(templates), Ok(id)) => match templates.get_config_template(&id).await? {
+                Some(t) if t.tenant_id == Some(*tenant) => Some(serde_json::to_value(for_site(t))?),
+                _ => None,
+            },
             _ => None,
         },
         "conference_meetings" => match id.parse() {
@@ -2167,4 +2169,14 @@ pub fn ca_dir(config: &LinkConfig) -> PathBuf {
 /// harmlessly.
 pub fn ensure_crypto_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
+/// A tenant's template as a site keeps it: the platform's templates reach
+/// sites in phase M4 (`docs/PHONE_MODELS.md` §6), so until then a copy is
+/// the site's plain template, not an override of one it lacks.
+fn for_site(
+    mut t: fcp_core::config_template::ConfigTemplate,
+) -> fcp_core::config_template::ConfigTemplate {
+    t.overrides = None;
+    t
 }

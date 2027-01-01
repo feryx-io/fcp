@@ -281,12 +281,12 @@ pub fn template_for<'a>(
     if let Some(id) = named {
         return templates
             .iter()
-            .find(|t| t.id.to_string() == id)
+            .find(|t| t.answers_to(id))
             .map(|t| (t, TemplateSource::Device));
     }
     if let Some(t) = model
         .and_then(|m| m.template_id.as_deref())
-        .and_then(|id| templates.iter().find(|t| t.id.to_string() == id))
+        .and_then(|id| templates.iter().find(|t| t.answers_to(id)))
     {
         return Some((t, TemplateSource::Model));
     }
@@ -460,7 +460,9 @@ mod tests {
     fn template(vendor: PhoneVendor, name: &str, pattern: Option<&str>) -> ConfigTemplate {
         ConfigTemplate {
             id: crate::ConfigTemplateId::new(),
-            tenant_id: TenantId::new(),
+            tenant_id: Some(TenantId::new()),
+            overrides: None,
+            builtin: None,
             name: name.into(),
             vendor,
             model_pattern: pattern.map(String::from),
@@ -469,6 +471,56 @@ mod tests {
             created_at: SystemTime::now(),
             updated_at: SystemTime::now(),
         }
+    }
+
+    #[test]
+    fn a_tenants_copy_stands_in_for_the_platform_template_it_overrides() {
+        let mut platform = template(PhoneVendor::Polycom, "Polycom starter", Some("VVX*"));
+        platform.tenant_id = None;
+        let other = {
+            let mut t = template(PhoneVendor::Yealink, "Yealink starter", Some("T*"));
+            t.tenant_id = None;
+            t
+        };
+        let mut copy = template(PhoneVendor::Polycom, "Polycom starter", Some("VVX*"));
+        copy.overrides = Some(platform.id);
+        let pid = platform.id.to_string();
+
+        let templates = crate::config_template::templates_for_tenant(
+            vec![platform.clone(), other.clone()],
+            vec![copy.clone()],
+        );
+        assert_eq!(templates.len(), 2, "the platform's is hidden by the copy");
+        // A device naming the platform's gets the copy, and so does a pick.
+        let (t, _) = template_for(&templates, Some(&pid), None, None, None).unwrap();
+        assert_eq!(t.id, copy.id);
+        let (t, _) = template_for(
+            &templates,
+            None,
+            None,
+            Some(PhoneVendor::Polycom),
+            Some("VVX 250"),
+        )
+        .unwrap();
+        assert_eq!(t.id, copy.id);
+        // Without the copy, the platform's.
+        let templates =
+            crate::config_template::templates_for_tenant(vec![platform.clone(), other], vec![]);
+        let (t, _) = template_for(&templates, Some(&pid), None, None, None).unwrap();
+        assert_eq!(t.id, platform.id);
+        // A tenant's own template of the same pattern beats the platform's.
+        let own = template(PhoneVendor::Polycom, "Zed", Some("VVX*"));
+        let templates =
+            crate::config_template::templates_for_tenant(vec![platform], vec![own.clone()]);
+        let (t, _) = template_for(
+            &templates,
+            None,
+            None,
+            Some(PhoneVendor::Polycom),
+            Some("VVX 250"),
+        )
+        .unwrap();
+        assert_eq!(t.id, own.id);
     }
 
     #[test]
