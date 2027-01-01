@@ -51,6 +51,7 @@ pub mod offboarding;
 pub mod parking;
 pub mod pbx_groups;
 pub mod permissions;
+pub mod phone_model;
 pub mod phone_number;
 pub mod pidf_lo;
 pub mod platform_webhook;

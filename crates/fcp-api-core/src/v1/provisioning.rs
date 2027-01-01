@@ -70,30 +70,36 @@ fn configured_base(state: &ApiState) -> Option<String> {
         })
 }
 
-/// The template a device gets: the one it names, else one picked by its
-/// vendor and model (`docs/PROVISIONING.md` §5). `None` when there is none.
+/// The template a device gets (`docs/PHONE_MODELS.md` §3.3): the one it
+/// names, else its phone model's, else one picked by vendor and pattern —
+/// against its model's name and aliases when it names a catalog entry,
+/// else against its model's text or what the phone reported. `None` when
+/// there is none.
 pub(crate) async fn choose_template(
     storage: &fcp_core::DynStorage,
     device: &Device,
     hint: &fcp_core::provisioning::PhoneIdentity,
 ) -> Result<Option<fcp_core::config_template::ConfigTemplate>, ApiError> {
+    let internal = |e: anyhow::Error| ApiError::Internal(e.to_string());
     let template_store = storage
         .config_template_store()
         .ok_or_else(|| ApiError::Internal("Config template store not configured".into()))?;
-    if let Some(id) = device.config_template_id.as_deref() {
-        let Ok(id) = id.parse::<fcp_core::ConfigTemplateId>() else {
-            return Ok(None);
-        };
-        return Ok(template_store
-            .get_config_template(&id)
-            .await
-            .map_err(|e| ApiError::Internal(e.to_string()))?
-            .filter(|t| t.tenant_id == device.tenant_id));
-    }
     let templates = template_store
         .list_config_templates(&device.tenant_id)
         .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
+        .map_err(internal)?;
+    let entry = match (
+        device.phone_model_id.as_deref(),
+        storage.phone_model_store(),
+    ) {
+        (Some(id), Some(store)) => store
+            .catalog_for_tenant(&device.tenant_id)
+            .await
+            .map_err(internal)?
+            .into_iter()
+            .find(|e| e.model.id == id),
+        _ => None,
+    };
     let vendor = device.vendor.or(hint.vendor).or_else(|| {
         device
             .mac_address
@@ -101,7 +107,14 @@ pub(crate) async fn choose_template(
             .and_then(fcp_core::provisioning::vendor_of_mac)
     });
     let model = device.model.as_deref().or(hint.model.as_deref());
-    Ok(fcp_core::config_template::pick_template(&templates, vendor, model).cloned())
+    Ok(fcp_core::phone_model::template_for(
+        &templates,
+        device.config_template_id.as_deref(),
+        entry.as_ref().map(|e| &e.model),
+        vendor,
+        model,
+    )
+    .map(|(t, _)| t.clone()))
 }
 
 /// Everything a device's template is rendered with. Refused (as not
@@ -639,6 +652,11 @@ pub async fn serve_file(
                 kind.content_type(),
             );
         }
+        // A device no template applies to is told apart from one that
+        // failed (`docs/PHONE_MODELS.md` §3.3).
+        if device.enabled && matches!(choose_template(storage, &device, &hint).await, Ok(None)) {
+            return Fetched::Refused("no_template", StatusCode::NOT_FOUND);
+        }
         match render_device(
             &state,
             storage,
@@ -863,7 +881,8 @@ pub struct DeviceFetchResponse {
     pub at: std::time::SystemTime,
     pub address: Option<String>,
     pub user_agent: Option<String>,
-    /// `served`, `unauthorized`, `not_served` (disabled, or no template)…
+    /// `served`, `unauthorized`, `not_served` (disabled, or it failed to
+    /// render), `no_template` (no template applies to it)…
     pub outcome: String,
 }
 

@@ -146,6 +146,7 @@ from .device_fetch_response import DeviceFetchResponse
 from .device_line import DeviceLine
 from .device_redirection_response import DeviceRedirectionResponse
 from .device_response import DeviceResponse
+from .device_template import DeviceTemplate
 from .device_validation_response import DeviceValidationResponse
 from .dial_plan_preview import DialPlanPreview
 from .dial_plans_view import DialPlansView
@@ -439,6 +440,8 @@ from .page_person_presence_response import PagePersonPresenceResponse
 from .page_person_presence_response_data_item import PagePersonPresenceResponseDataItem
 from .page_personal_contact_response import PagePersonalContactResponse
 from .page_personal_contact_response_data_item import PagePersonalContactResponseDataItem
+from .page_phone_model_view import PagePhoneModelView
+from .page_phone_model_view_data_item import PagePhoneModelViewDataItem
 from .page_phone_number_response import PagePhoneNumberResponse
 from .page_phone_number_response_data_item import PagePhoneNumberResponseDataItem
 from .page_pickup_group_response import PagePickupGroupResponse
@@ -568,6 +571,9 @@ from .pending_device_response import PendingDeviceResponse
 from .person_presence_response import PersonPresenceResponse
 from .personal_contact_request import PersonalContactRequest
 from .personal_contact_response import PersonalContactResponse
+from .phone_model_override_request import PhoneModelOverrideRequest
+from .phone_model_request import PhoneModelRequest
+from .phone_model_view import PhoneModelView
 from .phone_number_response import PhoneNumberResponse
 from .pickup_group_request import PickupGroupRequest
 from .pickup_group_response import PickupGroupResponse
@@ -845,6 +851,7 @@ from .target_view_type_3_type import TargetViewType3Type
 from .target_view_type_4 import TargetViewType4
 from .target_view_type_4_type import TargetViewType4Type
 from .template_resync_response import TemplateResyncResponse
+from .template_source import TemplateSource
 from .tenant_backups import TenantBackups
 from .tenant_calling import TenantCalling
 from .tenant_diagnostics import TenantDiagnostics
@@ -1085,6 +1092,7 @@ __all__ = (
     "DeviceLine",
     "DeviceRedirectionResponse",
     "DeviceResponse",
+    "DeviceTemplate",
     "DeviceValidationResponse",
     "DialogInfo",
     "DialPlanPreview",
@@ -1378,6 +1386,8 @@ __all__ = (
     "PagePersonalContactResponseDataItem",
     "PagePersonPresenceResponse",
     "PagePersonPresenceResponseDataItem",
+    "PagePhoneModelView",
+    "PagePhoneModelViewDataItem",
     "PagePhoneNumberResponse",
     "PagePhoneNumberResponseDataItem",
     "PagePickupGroupResponse",
@@ -1507,6 +1517,9 @@ __all__ = (
     "PersonalContactRequest",
     "PersonalContactResponse",
     "PersonPresenceResponse",
+    "PhoneModelOverrideRequest",
+    "PhoneModelRequest",
+    "PhoneModelView",
     "PhoneNumberResponse",
     "PickupGroupRequest",
     "PickupGroupResponse",
@@ -1784,6 +1797,7 @@ __all__ = (
     "TargetViewType4",
     "TargetViewType4Type",
     "TemplateResyncResponse",
+    "TemplateSource",
     "TenantBackups",
     "TenantCalling",
     "TenantDiagnostics",

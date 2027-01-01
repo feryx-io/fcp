@@ -428,6 +428,16 @@ async fn seed_tenant_b(app: &App) -> Seeded {
     );
     ids.insert("/speech/caps", b_account);
     ids.insert(
+        "/phone-models",
+        make_in_b(
+            app,
+            "/api/v1/phone-models",
+            json!({"vendor": "snom", "name": "Bravo 1"}),
+            "id",
+        )
+        .await,
+    );
+    ids.insert(
         "/parking/lots",
         make_in_b(
             app,
@@ -947,6 +957,9 @@ fn not_cross_tenant(method: &str, path: &str) -> Option<&'static str> {
     }
     if path.starts_with("/system/snmp/") {
         return Some("the platform's SNMP destinations and alarms (docs/SNMP.md): no tenant's");
+    }
+    if path.starts_with("/system/phone-models/") {
+        return Some("the platform's phone models (docs/PHONE_MODELS.md): no tenant's");
     }
     if path.starts_with("/system/speech/caps/") {
         return Some("a platform provider's default cap, by the provider's name: no tenant's");

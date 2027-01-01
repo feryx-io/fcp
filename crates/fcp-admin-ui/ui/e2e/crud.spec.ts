@@ -184,7 +184,9 @@ test('a device is made, changed and deleted', async ({ page, api }) => {
   const dialog = page.getByRole('dialog')
   await dialog.locator('#c-name').fill(name)
   await choose(dialog, 'Device Type *', 'Softphone')
-  await dialog.locator('#c-model').fill('T54W')
+  // The model is picked from the catalog (docs/PHONE_MODELS.md §5): with
+  // no vendor chosen, every vendor's models are offered by vendor and name.
+  await choose(dialog, 'Model', 'yealink T54W')
   await dialog.getByRole('button', { name: 'Add Device' }).click()
   const token = page.getByRole('dialog', { name: 'Provisioning token created' })
   if (await token.isVisible().catch(() => false)) await token.getByRole('button', { name: 'Done' }).click()
@@ -192,15 +194,29 @@ test('a device is made, changed and deleted', async ({ page, api }) => {
   let made = await find(api, '/api/v1/devices', 'name', name)
   expect(made, 'the device is listed').toBeTruthy()
   expect(made!.model).toBe('T54W')
+  expect(made!.phone_model).toBe('T54W')
+  expect(made!.vendor).toBe('yealink')
 
+  // "Other…" keeps a model the catalog does not list as text.
   await rowAction(page, name, 'Edit')
-  const edit = page.getByRole('dialog')
+  let edit = page.getByRole('dialog')
   await edit.locator('#e-name').fill(`${name}-desk`)
-  await edit.locator('#e-model').fill('')
+  await choose(edit, 'Model', 'Other…')
+  await edit.locator('#e-model').fill('Lab 1')
   await edit.getByRole('button', { name: 'Save Changes' }).click()
   await expect(edit).toBeHidden()
   made = await find(api, '/api/v1/devices', 'id', made!.id as string)
   expect(made!.name).toBe(`${name}-desk`)
+  expect(made!.model).toBe('Lab 1')
+  expect(made!.phone_model_id ?? null).toBeNull()
+  await expect(page.getByRole('row').filter({ hasText: `${name}-desk` })).toContainText('not in catalog')
+
+  await rowAction(page, `${name}-desk`, 'Edit')
+  edit = page.getByRole('dialog')
+  await choose(edit, 'Model', 'Not set')
+  await edit.getByRole('button', { name: 'Save Changes' }).click()
+  await expect(edit).toBeHidden()
+  made = await find(api, '/api/v1/devices', 'id', made!.id as string)
   expect(made!.model ?? null).toBeNull()
 
   acceptConfirm(page)

@@ -356,6 +356,9 @@ impl App {
                     .with_parking_lot_store(
                         Arc::clone(&storage) as Arc<dyn fcp_core::parking::ParkingLotStore>
                     )
+                    .with_phone_model_store(
+                        Arc::clone(&storage) as Arc<dyn fcp_core::phone_model::PhoneModelStore>
+                    )
                     .with_pbx_group_store(
                         Arc::clone(&storage) as Arc<dyn fcp_core::pbx_groups::PbxGroupStore>
                     )
@@ -1967,9 +1970,13 @@ async fn provisioning_failures_are_indistinguishable_404s() {
         app.provision("aabbccddee05", Some(&token)).await,
     ));
 
-    // Enabled again but without a template.
-    app.patch_device(&id, json!({ "enabled": true, "config_template_id": "" }))
-        .await;
+    // Enabled again but without a template: a model the catalog does not
+    // know, so none is picked by vendor either (docs/PHONE_MODELS.md).
+    app.patch_device(
+        &id,
+        json!({ "enabled": true, "config_template_id": "", "model": "Lab 1", "vendor": "" }),
+    )
+    .await;
     failures.push((
         "no template",
         app.provision("aabbccddee05", Some(&token)).await,
@@ -16182,10 +16189,23 @@ async fn a_phone_is_registered_with_its_vendors_service_and_removed_with_its_dev
         })
     );
 
-    // A phone of another vendor has no service.
-    let (other, _) = app
-        .create_phone("Lab phone", "AA:BB:CC:00:00:01", Some(&owner))
+    // A phone of no known vendor has no service (its model is none the
+    // catalog knows, so it names no vendor either).
+    let lab = app
+        .admin(
+            Method::POST,
+            "/api/v1/devices",
+            Some(json!({
+                "name": "Lab phone",
+                "device_type": "desk_phone",
+                "mac_address": "AA:BB:CC:00:00:01",
+                "owner_user_id": owner,
+                "model": "Lab 1",
+            })),
+        )
         .await;
+    assert_eq!(lab.status, StatusCode::CREATED, "{}", lab.text);
+    let other = lab.json["id"].as_str().unwrap().to_string();
     let none = app
         .admin(
             Method::POST,
@@ -20031,4 +20051,446 @@ async fn a_request_refused_before_its_body_is_read_still_reads_the_answer() {
         .unwrap();
     let first = String::from_utf8_lossy(&buf[..n]).to_string();
     assert!(first.starts_with("HTTP/1.1 401"), "{first}");
+}
+
+// ── Phone models (docs/PHONE_MODELS.md, M1) ─────────────────────────────
+
+/// The catalog a tenant sees: the platform's seeded models, a model of its
+/// own, and overrides that hide a platform model or give it a template.
+#[tokio::test]
+async fn a_tenant_sees_the_platforms_phone_models_and_its_own() {
+    let app = require_app!();
+
+    let polycom = app
+        .admin(Method::GET, "/api/v1/phone-models?vendor=polycom", None)
+        .await;
+    assert_eq!(polycom.status, StatusCode::OK, "{}", polycom.text);
+    let vvx = polycom
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["name"] == "VVX 250")
+        .expect("the seeded VVX 250")
+        .clone();
+    assert_eq!(vvx["platform"], true);
+    assert_eq!(vvx["vendor"], "polycom");
+    assert_eq!(vvx["line_keys"], 4);
+    assert!(vvx["aliases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a == "Poly VVX 250"));
+    assert!(polycom
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|m| m["vendor"] == "polycom"));
+    let vvx_id = vvx["id"].as_str().unwrap().to_string();
+
+    // A spelling the platform's model answers to is not the tenant's to take.
+    let clash = app
+        .admin(
+            Method::POST,
+            "/api/v1/phone-models",
+            Some(json!({"vendor": "polycom", "name": "Poly VVX-250"})),
+        )
+        .await;
+    assert_eq!(clash.status, StatusCode::CONFLICT, "{}", clash.text);
+
+    let own = app
+        .admin(
+            Method::POST,
+            "/api/v1/phone-models",
+            Some(json!({
+                "vendor": "polycom",
+                "name": "Trio 8800",
+                "aliases": ["RealPresence Trio 8800", "trio_8800"],
+                "line_keys": 3,
+                "video": true,
+            })),
+        )
+        .await;
+    assert_eq!(own.status, StatusCode::CREATED, "{}", own.text);
+    assert_eq!(own.json["platform"], false);
+    // A repeat of the name is dropped from the aliases.
+    assert_eq!(own.json["aliases"], json!(["RealPresence Trio 8800"]));
+    let own_id = own.json["id"].as_str().unwrap().to_string();
+
+    // The tenant edits its own, never the platform's.
+    let edited = app
+        .admin(
+            Method::PUT,
+            &format!("/api/v1/phone-models/{own_id}"),
+            Some(json!({"vendor": "polycom", "name": "Trio 8800", "line_keys": 4})),
+        )
+        .await;
+    assert_eq!(edited.status, StatusCode::OK, "{}", edited.text);
+    assert_eq!(edited.json["line_keys"], 4);
+    let platform_edit = app
+        .admin(
+            Method::PUT,
+            &format!("/api/v1/phone-models/{vvx_id}"),
+            Some(json!({"vendor": "polycom", "name": "VVX 250", "line_keys": 9})),
+        )
+        .await;
+    assert_eq!(
+        platform_edit.status,
+        StatusCode::FORBIDDEN,
+        "{}",
+        platform_edit.text
+    );
+
+    // Another tenant does not see the first one's model.
+    let other = app
+        .admin_in(
+            app.tenant_b,
+            Method::GET,
+            "/api/v1/phone-models?vendor=polycom",
+            None,
+        )
+        .await;
+    assert!(other
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|m| m["name"] != "Trio 8800"));
+
+    // Hidden: listed, marked, and given to no new device.
+    let hidden = app
+        .admin(
+            Method::PUT,
+            &format!("/api/v1/phone-models/{vvx_id}/override"),
+            Some(json!({"hidden": true})),
+        )
+        .await;
+    assert_eq!(hidden.status, StatusCode::OK, "{}", hidden.text);
+    assert_eq!(hidden.json["hidden"], true);
+    assert!(hidden.json["override_id"].is_string());
+    let refused = app
+        .admin(
+            Method::POST,
+            "/api/v1/devices",
+            Some(json!({
+                "name": "Hidden model",
+                "device_type": "desk_phone",
+                "phone_model_id": vvx_id,
+            })),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.text);
+    // The other tenant is offered it still.
+    let theirs = app
+        .admin_in(
+            app.tenant_b,
+            Method::GET,
+            &format!("/api/v1/phone-models/{vvx_id}"),
+            None,
+        )
+        .await;
+    assert_eq!(theirs.json["hidden"], false, "{}", theirs.text);
+
+    // Restore: the platform's as it is.
+    let restored = app
+        .admin(
+            Method::DELETE,
+            &format!("/api/v1/phone-models/{vvx_id}/override"),
+            None,
+        )
+        .await;
+    assert_eq!(restored.status, StatusCode::OK, "{}", restored.text);
+    assert_eq!(restored.json["hidden"], false);
+    assert_eq!(restored.json["override_id"], Value::Null);
+
+    // A model a device is cannot be deleted.
+    let device = app
+        .admin(
+            Method::POST,
+            "/api/v1/devices",
+            Some(json!({
+                "name": "Conference room",
+                "device_type": "desk_phone",
+                "phone_model_id": own_id,
+            })),
+        )
+        .await;
+    assert_eq!(device.status, StatusCode::CREATED, "{}", device.text);
+    let in_use = app
+        .admin(
+            Method::DELETE,
+            &format!("/api/v1/phone-models/{own_id}"),
+            None,
+        )
+        .await;
+    assert_eq!(in_use.status, StatusCode::CONFLICT, "{}", in_use.text);
+
+    app.finish().await;
+}
+
+/// The D8 case: a VVX 250 entered as "Poly VVX 250" got no template. Named
+/// by the catalog, it gets the Polycom starter, its model's line keys, and
+/// a device no template applies to is told apart in its fetch log.
+#[tokio::test]
+async fn a_device_named_by_the_catalog_gets_its_template_and_defaults() {
+    let app = require_app!();
+    let owner = app.create_user("vvx", Some("Sip-Secret-123")).await;
+
+    let created = app
+        .admin(
+            Method::POST,
+            "/api/v1/devices",
+            Some(json!({
+                "name": "Front desk",
+                "device_type": "desk_phone",
+                "mac_address": "00:04:f2:aa:bb:01",
+                "model": "Poly VVX 250",
+                "owner_user_id": owner,
+            })),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.text);
+    let id = created.json["id"].as_str().unwrap().to_string();
+    let token = created.json["provisioning_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(created.json["phone_model"], "VVX 250");
+    assert_eq!(created.json["vendor"], "polycom");
+    assert_eq!(created.json["model"], "Poly VVX 250");
+    assert_eq!(created.json["max_lines"], 4);
+    assert_eq!(created.json["supports_blf"], true);
+    // No Polycom template yet: none applies, and the fetch log says so.
+    assert_eq!(created.json["template"], Value::Null);
+    let fetched = app.provision("0004f2aabb01-fcp.cfg", Some(&token)).await;
+    assert_eq!(fetched.status, StatusCode::NOT_FOUND);
+    let fetches = app
+        .admin(Method::GET, &format!("/api/v1/devices/{id}/fetches"), None)
+        .await;
+    assert_eq!(
+        fetches.json[0]["outcome"], "no_template",
+        "{}",
+        fetches.text
+    );
+
+    // With the starter, its `VVX*` pattern matches the model's name where
+    // the text alone matched nothing.
+    let starter = app
+        .admin(
+            Method::POST,
+            "/api/v1/config-templates/library/polycom",
+            None,
+        )
+        .await;
+    assert_eq!(starter.status, StatusCode::CREATED, "{}", starter.text);
+    let got = app
+        .admin(Method::GET, &format!("/api/v1/devices/{id}"), None)
+        .await;
+    assert_eq!(
+        got.json["template"]["name"], starter.json["name"],
+        "{}",
+        got.text
+    );
+    assert_eq!(got.json["template"]["source"], "automatic");
+    let served = app.provision("0004f2aabb01-fcp.cfg", Some(&token)).await;
+    assert_eq!(served.status, StatusCode::OK, "{}", served.text);
+
+    // "Other…": the entry let go, the text kept, and no template again.
+    let other = app
+        .patch_device(&id, json!({"phone_model_id": null, "max_lines": 2}))
+        .await;
+    assert_eq!(other.status, StatusCode::OK, "{}", other.text);
+    assert_eq!(other.json["phone_model_id"], Value::Null);
+    assert_eq!(other.json["model"], "Poly VVX 250");
+    assert_eq!(other.json["template"], Value::Null);
+
+    // Chosen again, the model's name is taken and the capabilities stay
+    // the device's own until asked.
+    let list = app
+        .admin(Method::GET, "/api/v1/phone-models?vendor=polycom", None)
+        .await;
+    let vvx_450 = list
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["name"] == "VVX 450")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let chosen = app
+        .patch_device(&id, json!({"phone_model_id": vvx_450}))
+        .await;
+    assert_eq!(chosen.status, StatusCode::OK, "{}", chosen.text);
+    assert_eq!(chosen.json["model"], "VVX 450");
+    assert_eq!(chosen.json["max_lines"], 2);
+    let defaults = app
+        .patch_device(&id, json!({"use_model_defaults": true}))
+        .await;
+    assert_eq!(defaults.status, StatusCode::OK, "{}", defaults.text);
+    assert_eq!(defaults.json["max_lines"], 12);
+
+    // A model of another vendor than the one given is refused.
+    let wrong = app
+        .admin(
+            Method::POST,
+            "/api/v1/devices",
+            Some(json!({
+                "name": "Wrong",
+                "device_type": "desk_phone",
+                "vendor": "yealink",
+                "phone_model_id": vvx_450,
+            })),
+        )
+        .await;
+    assert_eq!(wrong.status, StatusCode::BAD_REQUEST, "{}", wrong.text);
+
+    app.finish().await;
+}
+
+/// The platform's catalog is a platform administrator's alone, and what
+/// it adds every tenant sees at once.
+#[tokio::test]
+async fn the_platform_catalog_is_the_platform_administrators() {
+    let app = require_app!();
+    app.create_user_with_role("ops", "tenant_admin").await;
+    let jwt = app.login("ops", PASSWORD).await.json["token"]
+        .as_str()
+        .expect("jwt")
+        .to_string();
+    let denied = app
+        .send_as(&jwt, Method::GET, "/api/v1/system/phone-models", None)
+        .await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN, "{}", denied.text);
+    let catalog = app
+        .send_as(&jwt, Method::GET, "/api/v1/phone-models", None)
+        .await;
+    assert_eq!(catalog.status, StatusCode::OK, "{}", catalog.text);
+
+    // A tenant's model keeps its spelling from the platform's later ones.
+    let mine = app
+        .admin(
+            Method::POST,
+            "/api/v1/phone-models",
+            Some(json!({"vendor": "snom", "name": "D120"})),
+        )
+        .await;
+    assert_eq!(mine.status, StatusCode::CREATED, "{}", mine.text);
+    let taken = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/phone-models",
+            Some(json!({"vendor": "snom", "name": "D-120"})),
+        )
+        .await;
+    assert_eq!(taken.status, StatusCode::CONFLICT, "{}", taken.text);
+
+    // Templates are each tenant's until M2.
+    let templated = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/phone-models",
+            Some(json!({"vendor": "yealink", "name": "T46S", "template_id": "tmpl-x"})),
+        )
+        .await;
+    assert_eq!(
+        templated.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        templated.text
+    );
+
+    let added = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/phone-models",
+            Some(json!({
+                "vendor": "yealink",
+                "name": "T46S",
+                "aliases": ["SIP-T46S"],
+                "line_keys": 16,
+                "blf": true,
+            })),
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.text);
+    let added_id = added.json["id"].as_str().unwrap().to_string();
+    for tenant in [app.tenant_a, app.tenant_b] {
+        let seen = app
+            .admin_in(
+                tenant,
+                Method::GET,
+                &format!("/api/v1/phone-models/{added_id}"),
+                None,
+            )
+            .await;
+        assert_eq!(seen.status, StatusCode::OK, "{}", seen.text);
+        assert_eq!(seen.json["platform"], true);
+    }
+    let platform = app
+        .admin(Method::GET, "/api/v1/system/phone-models", None)
+        .await;
+    assert_eq!(platform.status, StatusCode::OK, "{}", platform.text);
+    let rows = platform.json.as_array().unwrap();
+    assert!(rows.iter().any(|m| m["id"] == added_id.as_str()));
+    assert!(
+        rows.iter().all(|m| m["name"] != "D120"),
+        "a tenant's own model is no platform model"
+    );
+
+    // Discontinued: still there, offered to no new device in the form.
+    let discontinued = app
+        .admin(
+            Method::PUT,
+            &format!("/api/v1/system/phone-models/{added_id}"),
+            Some(json!({
+                "vendor": "yealink",
+                "name": "T46S",
+                "aliases": ["SIP-T46S"],
+                "line_keys": 16,
+                "blf": true,
+                "discontinued": true,
+            })),
+        )
+        .await;
+    assert_eq!(discontinued.status, StatusCode::OK, "{}", discontinued.text);
+    assert_eq!(discontinued.json["discontinued"], true);
+
+    // In use by a device of the second tenant, it stays.
+    let device = app
+        .admin_in(
+            app.tenant_b,
+            Method::POST,
+            "/api/v1/devices",
+            Some(json!({
+                "name": "Lobby",
+                "device_type": "desk_phone",
+                "model": "sip-t46s",
+            })),
+        )
+        .await;
+    assert_eq!(device.status, StatusCode::CREATED, "{}", device.text);
+    assert_eq!(device.json["phone_model_id"], added_id.as_str());
+    let in_use = app
+        .admin(
+            Method::DELETE,
+            &format!("/api/v1/system/phone-models/{added_id}"),
+            None,
+        )
+        .await;
+    assert_eq!(in_use.status, StatusCode::CONFLICT, "{}", in_use.text);
+    assert_eq!(
+        app.admin(
+            Method::GET,
+            &format!("/api/v1/system/phone-models/{added_id}"),
+            None
+        )
+        .await
+        .json["devices"],
+        1
+    );
+
+    app.finish().await;
 }

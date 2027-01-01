@@ -17,17 +17,15 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
-import { devices, emergency, locations, provisioning, tenants, users } from '@/api/endpoints'
+import { configTemplates, devices, emergency, locations, phoneModels, provisioning, tenants, users } from '@/api/endpoints'
 import type { AddressValidation, Device, CreateDeviceRequest, UpdateDeviceRequest } from '@/types'
 import { TenantField, useEffectiveTenantId, useTenantListFilter, useShowTenantColumn } from '@/components/TenantSelector'
 import { ProvisioningUrlCard, DeviceFetchesDialog, PendingPhonesCard, DeviceConfigDialog, RedirectionCard } from '@/components/ProvisioningUrl'
 import { DeviceCapturesDialog } from '@/components/DeviceCaptures'
+import { PhoneModelFields, type PhoneModelValue } from '@/components/PhoneModelFields'
 import { useCan } from '@/stores/access'
 import type { DeviceLine, LineKey } from '@/types'
 
-/** The vendors a phone can be (docs/PROVISIONING.md §5). */
-const VENDORS = ['yealink', 'polycom', 'grandstream', 'cisco', 'fanvil', 'snom']
-const NO_VENDOR = '__none__'
 
 /** Line keys as text, one per line: `kind, value, label`. */
 function lineKeysToText(keys: LineKey[] | undefined): string {
@@ -94,6 +92,8 @@ const createSchema = z.object({
     .refine((v) => !v?.trim() || isMacAddress(v), 'Twelve hex digits, such as 48:25:67:b0:a9:1f'),
   model: z.string().optional(),
   vendor: z.string().optional(),
+  phone_model_id: z.string().optional(),
+  config_template_id: z.string().optional(),
   location: z.string().optional(),
   location_id: z.string().optional(),
   tenant_id: z.string().optional(),
@@ -108,6 +108,9 @@ const editSchema = z.object({
     .refine((v) => !v?.trim() || isMacAddress(v), 'Twelve hex digits, such as 48:25:67:b0:a9:1f'),
   model: z.string().optional(),
   vendor: z.string().optional(),
+  phone_model_id: z.string().optional(),
+  config_template_id: z.string().optional(),
+  use_model_defaults: z.boolean().optional(),
   // One per line: `blf, 202, Bob` (docs/PROVISIONING.md §5).
   line_keys: z.string().optional(),
   // One per line: `own`, `extension, 1005`, `shared, +15551234567`,
@@ -179,6 +182,25 @@ function credentialChange(
   return {}
 }
 
+/** The vendor, model and template a device form holds. */
+function modelValue(form: { vendor?: string; phone_model_id?: string; model?: string; config_template_id?: string }): PhoneModelValue {
+  return {
+    vendor: form.vendor ?? '',
+    phone_model_id: form.phone_model_id ?? '',
+    model: form.model ?? '',
+    config_template_id: form.config_template_id ?? '',
+  }
+}
+
+/** `patch` laid onto a device form. */
+function setModelFields(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  setValue: (name: any, value: string) => void,
+  patch: Partial<PhoneModelValue>,
+) {
+  for (const [name, value] of Object.entries(patch)) setValue(name, value ?? '')
+}
+
 export function DevicesPage() {
   const [fetchesOf, setFetchesOf] = useState<Device | null>(null)
   const [capturesOf, setCapturesOf] = useState<Device | null>(null)
@@ -205,6 +227,16 @@ export function DevicesPage() {
   const { data: userList = [] } = useQuery({
     queryKey: ['users'],
     queryFn: users.list,
+  })
+
+  // The catalog a model is picked from, and the templates (docs/PHONE_MODELS.md §5).
+  const { data: catalog = [] } = useQuery({
+    queryKey: ['phone-models'],
+    queryFn: phoneModels.list,
+  })
+  const { data: templateList = [] } = useQuery({
+    queryKey: ['config-templates'],
+    queryFn: configTemplates.list,
   })
 
   const locationName = (id?: string | null) => {
@@ -361,7 +393,26 @@ export function DevicesPage() {
     {
       accessorKey: 'model',
       header: 'Model',
-      cell: ({ row }) => row.original.model || '-',
+      cell: ({ row }) => {
+        const d = row.original
+        const name = d.phone_model ?? d.model
+        if (!name) return '-'
+        return (
+          <span className="flex items-center gap-1 whitespace-nowrap">
+            {name}
+            {!d.phone_model_id && (
+              <Badge variant="outline" title="A model the catalog does not list: it may match no template">
+                not in catalog
+              </Badge>
+            )}
+            {d.mac_address && !d.template && (
+              <Badge variant="destructive" title="No template applies: the phone gets no configuration">
+                no template
+              </Badge>
+            )}
+          </span>
+        )
+      },
     },
     {
       id: 'firmware',
@@ -590,6 +641,9 @@ export function DevicesPage() {
       mac_address: editItem.mac_address || '',
       model: editItem.model || '',
       vendor: editItem.vendor ?? '',
+      phone_model_id: editItem.phone_model_id ?? '',
+      config_template_id: editItem.config_template_id ?? '',
+      use_model_defaults: false,
       line_keys: lineKeysToText(editItem.line_keys),
       lines: linesToText(editItem.lines),
       firmware_version: editItem.firmware_version || '',
@@ -625,6 +679,8 @@ export function DevicesPage() {
       mac_address: data.mac_address || undefined,
       model: data.model || undefined,
       vendor: data.vendor || undefined,
+      phone_model_id: data.phone_model_id || undefined,
+      config_template_id: data.config_template_id || undefined,
       location: data.location || undefined,
       location_id: data.location_id || undefined,
       tenant_id: data.tenant_id || undefined,
@@ -642,6 +698,10 @@ export function DevicesPage() {
         mac_address: data.mac_address ?? '',
         model: data.model ?? '',
         vendor: data.vendor ?? '',
+        // No entry is "Other…": the model stays text.
+        phone_model_id: data.phone_model_id || null,
+        use_model_defaults: data.use_model_defaults || undefined,
+        config_template_id: data.config_template_id ?? '',
         line_keys: textToLineKeys(data.line_keys ?? ''),
         lines: textToLines(data.lines ?? ''),
         firmware_version: data.firmware_version ?? '',
@@ -761,21 +821,15 @@ export function DevicesPage() {
                 <Input id="c-mac_address" placeholder="AA:BB:CC:DD:EE:FF" {...createForm.register('mac_address')} />
                 {createForm.formState.errors.mac_address && <p className="text-sm text-destructive">{createForm.formState.errors.mac_address.message}</p>}
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="c-model">Model</Label>
-                <Input id="c-model" {...createForm.register('model')} />
-              </div>
             </div>
-            <div className="space-y-2">
-              <Label>Vendor</Label>
-              <Select onValueChange={(v) => createForm.setValue('vendor', v === NO_VENDOR ? '' : v)}>
-                <SelectTrigger><SelectValue placeholder="From the MAC, where it can tell" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NO_VENDOR}>From the MAC, where it can tell</SelectItem>
-                  {VENDORS.map((v) => <SelectItem key={v} value={v}>{v}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
+            <PhoneModelFields
+              idPrefix="c"
+              value={modelValue(createForm.watch())}
+              onChange={(patch) => setModelFields(createForm.setValue, patch)}
+              catalog={catalog}
+              templates={templateList}
+              vendorHint="From the MAC, where it can tell"
+            />
             <div className="space-y-2">
               <Label htmlFor="c-location">Location</Label>
               <Input id="c-location" placeholder="e.g., Floor 2, Room 201" {...createForm.register('location')} />
@@ -830,26 +884,29 @@ export function DevicesPage() {
                 <Input id="e-mac_address" placeholder="AA:BB:CC:DD:EE:FF" {...editForm.register('mac_address')} />
                 {editForm.formState.errors.mac_address && <p className="text-sm text-destructive">{editForm.formState.errors.mac_address.message}</p>}
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="e-model">Model</Label>
-                <Input id="e-model" {...editForm.register('model')} />
-              </div>
             </div>
-            <div className="space-y-2">
-              <Label>Vendor</Label>
-              <Select
-                key={`vendor-${editItem?.id}`}
-                defaultValue={editItem?.vendor || NO_VENDOR}
-                onValueChange={(v) => editForm.setValue('vendor', v === NO_VENDOR ? '' : v)}
-              >
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NO_VENDOR}>Not set</SelectItem>
-                  {VENDORS.map((v) => <SelectItem key={v} value={v}>{v}</SelectItem>)}
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground">With the model, picks the template when the device names none.</p>
-            </div>
+            {editItem && (
+              <PhoneModelFields
+                key={`model-${editItem.id}`}
+                idPrefix="e"
+                value={modelValue(editForm.watch())}
+                onChange={(patch) => setModelFields(editForm.setValue, patch)}
+                catalog={catalog}
+                templates={templateList}
+                current={editItem}
+                vendorHint="Not set"
+                provisioned={!!editItem.mac_address}
+              />
+            )}
+            {editForm.watch('phone_model_id') && (
+              <label className="flex items-center gap-2 text-sm">
+                <Switch
+                  checked={editForm.watch('use_model_defaults') ?? false}
+                  onCheckedChange={(v) => editForm.setValue('use_model_defaults', v)}
+                />
+                Use the model's defaults (its line keys, BLF and video)
+              </label>
+            )}
             <div className="space-y-2">
               <Label htmlFor="e-line_keys">Line keys</Label>
               <textarea

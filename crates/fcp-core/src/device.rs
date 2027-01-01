@@ -37,6 +37,13 @@ pub struct Device {
     #[serde(default)]
     pub vendor: Option<crate::config_template::PhoneVendor>,
 
+    /// The catalog entry the device is (`docs/PHONE_MODELS.md` §3.3): a
+    /// platform model or the tenant's own. `model` stays as the text a
+    /// phone reported or an import carried, and picks no template once an
+    /// entry is named.
+    #[serde(default)]
+    pub phone_model_id: Option<String>,
+
     /// Firmware version
     pub firmware_version: Option<String>,
 
@@ -165,6 +172,7 @@ impl Device {
             mac_address: None,
             model: None,
             vendor: None,
+            phone_model_id: None,
             firmware_version: None,
             tenant_id,
             owner_user_id: None,

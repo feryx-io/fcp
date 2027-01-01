@@ -40,6 +40,15 @@ pub struct DeviceResponse {
     /// `yealink`, `polycom`, `grandstream`, `cisco`, `fanvil` or `snom`:
     /// with the model, it picks the template when the device names none.
     pub vendor: Option<String>,
+    /// The catalog entry the device is (`docs/PHONE_MODELS.md` §3.3), and
+    /// its name. Unset, `model` is text no entry answers to.
+    pub phone_model_id: Option<String>,
+    pub phone_model: Option<String>,
+    /// The template the device gets and how: the one it names (`device`),
+    /// its model's (`model`) or picked by vendor and pattern
+    /// (`automatic`). Unset, no template applies and the phone is served
+    /// nothing.
+    pub template: Option<DeviceTemplate>,
     pub firmware_version: Option<String>,
     /// The version its tenant's firmware target points it at
     /// (`docs/PROVISIONING.md` §11), and whether it runs it: `current`,
@@ -107,6 +116,9 @@ impl From<Device> for DeviceResponse {
             mac_address: device.mac_address,
             model: device.model,
             vendor: device.vendor.map(|v| v.to_string()),
+            phone_model_id: device.phone_model_id,
+            phone_model: None,
+            template: None,
             firmware_version: device.firmware_version,
             firmware_target_version: None,
             firmware_status: None,
@@ -146,6 +158,117 @@ impl From<Device> for DeviceResponse {
     }
 }
 
+/// The template a device gets (`docs/PHONE_MODELS.md` §3.3).
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct DeviceTemplate {
+    pub id: String,
+    pub name: String,
+    pub source: fcp_core::phone_model::TemplateSource,
+}
+
+/// What a tenant's devices are described with: its catalog and its
+/// templates, read once for a page of devices.
+pub(crate) struct ModelContext {
+    catalog: Vec<fcp_core::phone_model::CatalogEntry>,
+    templates: Vec<fcp_core::config_template::ConfigTemplate>,
+}
+
+impl ModelContext {
+    pub(crate) async fn load(
+        storage: &fcp_core::DynStorage,
+        tenant_id: &TenantId,
+    ) -> Result<Self, ApiError> {
+        let internal = |e: anyhow::Error| ApiError::Internal(e.to_string());
+        let catalog = match storage.phone_model_store() {
+            Some(store) => store
+                .catalog_for_tenant(tenant_id)
+                .await
+                .map_err(internal)?,
+            None => Vec::new(),
+        };
+        let templates = match storage.config_template_store() {
+            Some(store) => store
+                .list_config_templates(tenant_id)
+                .await
+                .map_err(internal)?,
+            None => Vec::new(),
+        };
+        Ok(Self { catalog, templates })
+    }
+
+    fn entry(&self, id: Option<&str>) -> Option<&fcp_core::phone_model::CatalogEntry> {
+        let id = id?;
+        self.catalog.iter().find(|e| e.model.id == id)
+    }
+
+    /// The catalog entry `text` names for a phone of `vendor`.
+    fn find(
+        &self,
+        vendor: Option<fcp_core::config_template::PhoneVendor>,
+        text: &str,
+    ) -> Option<&fcp_core::phone_model::CatalogEntry> {
+        fcp_core::phone_model::find_in_catalog(&self.catalog, vendor, text)
+    }
+
+    /// The model's name and the device's template laid onto `resp`.
+    fn describe(&self, device: &Device, resp: &mut DeviceResponse) {
+        let entry = self.entry(device.phone_model_id.as_deref());
+        resp.phone_model = entry.map(|e| e.model.name.clone());
+        let vendor = device.vendor.or_else(|| {
+            device
+                .mac_address
+                .as_deref()
+                .and_then(fcp_core::provisioning::vendor_of_mac)
+        });
+        resp.template = fcp_core::phone_model::template_for(
+            &self.templates,
+            device.config_template_id.as_deref(),
+            entry.map(|e| &e.model),
+            vendor,
+            device.model.as_deref(),
+        )
+        .map(|(t, source)| DeviceTemplate {
+            id: t.id.to_string(),
+            name: t.name.clone(),
+            source,
+        });
+    }
+
+    /// `device` as the API shows it.
+    fn response(&self, device: Device) -> DeviceResponse {
+        let copy = device.clone();
+        let mut resp = DeviceResponse::from(device);
+        self.describe(&copy, &mut resp);
+        resp
+    }
+}
+
+/// A 400 naming why `id` is not a model the tenant may give a device.
+fn offered_entry<'a>(
+    models: &'a ModelContext,
+    id: &str,
+    existing: Option<&str>,
+) -> Result<&'a fcp_core::phone_model::CatalogEntry, ApiError> {
+    let entry = models.entry(Some(id)).ok_or_else(|| {
+        ApiError::BadRequest(format!("phone model {id} is not in the tenant's catalog"))
+    })?;
+    // A device that already is a hidden model keeps it; none is given one.
+    if entry.model.hidden && existing != Some(id) {
+        return Err(ApiError::BadRequest(format!(
+            "{} {} is hidden from this tenant",
+            entry.model.vendor, entry.model.name
+        )));
+    }
+    Ok(entry)
+}
+
+/// The model's line keys, BLF and video as the device's (§9 Q3).
+fn take_model_defaults(device: &mut Device, model: &fcp_core::phone_model::PhoneModel) {
+    device.max_lines = model.line_keys;
+    device.supports_blf = model.blf;
+    device.supports_video = model.video;
+}
+
 /// Create device request.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct CreateDeviceRequest {
@@ -164,6 +287,11 @@ pub struct CreateDeviceRequest {
     /// The phone's vendor (`docs/PROVISIONING.md` §5); unset, read from
     /// the MAC where its prefix is a vendor's.
     pub vendor: Option<String>,
+    /// The catalog entry it is (`GET /phone-models`). Its vendor and name
+    /// fill `vendor` and `model` when they are unset, and its line keys,
+    /// BLF and video are the device's unless given. Unset, a `model` the
+    /// catalog answers to names its entry.
+    pub phone_model_id: Option<String>,
     pub sip_uri: Option<String>,
     pub max_lines: Option<u8>,
     pub supports_video: Option<bool>,
@@ -365,7 +493,7 @@ fn ensure_device_in_tenant(
     }
 }
 
-async fn validate_config_template_for_tenant(
+pub(crate) async fn validate_config_template_for_tenant(
     storage: &fcp_core::DynStorage,
     tenant_id: &TenantId,
     config_template_id: &str,
@@ -509,6 +637,15 @@ pub struct UpdateDeviceRequest {
     pub model: Option<String>,
     /// The phone's vendor; an empty string clears it.
     pub vendor: Option<String>,
+    /// The catalog entry it is; `null` or an empty string makes its model
+    /// free text ("Other…"). Unset while `model` or `vendor` changes, the
+    /// entry the new text answers to. Its capabilities stay the device's
+    /// own unless `use_model_defaults`.
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub phone_model_id: Option<Option<String>>,
+    /// Take the model's line keys, BLF and video as the device's.
+    #[serde(default)]
+    pub use_model_defaults: bool,
     pub firmware_version: Option<String>,
     pub sip_uri: Option<String>,
     pub max_lines: Option<u8>,
@@ -620,9 +757,10 @@ pub async fn list_devices(
     }
 
     let (targets, images) = firmware_lists(storage, &tenant_id).await;
+    let models = ModelContext::load(storage, &tenant_id).await?;
     let response: Vec<DeviceResponse> = devices.into_iter().map(|d| {
         let firmware = crate::v1::firmware::status_of(&d, &targets, &images);
-        let mut resp = DeviceResponse::from(d);
+        let mut resp = models.response(d);
         if let Some((version, status)) = firmware {
             resp.firmware_target_version = Some(version);
             resp.firmware_status = Some(status);
@@ -797,7 +935,9 @@ pub async fn get_device(
 
     let (targets, images) = firmware_lists(storage, &tenant.0).await;
     let firmware = crate::v1::firmware::status_of(&device, &targets, &images);
-    let mut response = DeviceResponse::from(device);
+    let mut response = ModelContext::load(storage, &tenant.0)
+        .await?
+        .response(device);
     if let Some((version, status)) = firmware {
         response.firmware_target_version = Some(version);
         response.firmware_status = Some(status);
@@ -847,7 +987,8 @@ pub async fn create_device(
         Some(mac_address) => checked_mac_address(mac_address)?,
         None => None,
     };
-    device.model = req.model;
+    device.model = req.model.and_then(normalize_optional_string);
+    let vendor_given = req.vendor.as_deref().is_some_and(|v| !v.trim().is_empty());
     device.vendor = match req.vendor {
         Some(v) => parse_vendor(&v)?,
         None => device
@@ -855,6 +996,29 @@ pub async fn create_device(
             .as_deref()
             .and_then(fcp_core::provisioning::vendor_of_mac),
     };
+    // Its phone model (`docs/PHONE_MODELS.md` §3.3): the one named, else
+    // the one its model's text answers to.
+    let models = ModelContext::load(storage, &tenant.0).await?;
+    let model = match req.phone_model_id.and_then(normalize_optional_string) {
+        Some(id) => Some(offered_entry(&models, &id, None)?),
+        None => device
+            .model
+            .as_deref()
+            .and_then(|text| models.find(device.vendor, text)),
+    };
+    if let Some(entry) = model {
+        let m = &entry.model;
+        if vendor_given && device.vendor != Some(m.vendor) {
+            return Err(ApiError::BadRequest(format!(
+                "{} {} is a {} phone, not the vendor given",
+                m.vendor, m.name, m.vendor
+            )));
+        }
+        device.vendor = Some(m.vendor);
+        device.model.get_or_insert_with(|| m.name.clone());
+        device.phone_model_id = Some(m.id.clone());
+        take_model_defaults(&mut device, m);
+    }
     if let Some(keys) = req.line_keys {
         device.line_keys = checked_line_keys(keys)?;
     }
@@ -961,7 +1125,7 @@ pub async fn create_device(
         token_in_hand.or_else(|| generated_provisioning_token.clone()),
     );
 
-    let mut response = DeviceResponse::from(device);
+    let mut response = models.response(device);
     response.provisioning_token = generated_provisioning_token;
     Ok((StatusCode::CREATED, Json(response)))
 }
@@ -1040,12 +1204,63 @@ pub async fn update_device(
     }
 
     // An empty field clears it (a form's emptied field).
+    let text_changed = req.model.is_some() || req.vendor.is_some();
+    let model_text_given = req.model.is_some();
+    let model_id_given = req.phone_model_id.is_some();
+    let vendor_given = req.vendor.as_deref().is_some_and(|v| !v.trim().is_empty());
     if let Some(model) = req.model {
         device.model = normalize_optional_string(model);
     }
 
     if let Some(vendor) = req.vendor {
         device.vendor = parse_vendor(&vendor)?;
+    }
+
+    // Its phone model (`docs/PHONE_MODELS.md` §3.3). Choosing one never
+    // changes what the device can do unless asked (§9 Q3).
+    let models = ModelContext::load(storage, &tenant.0).await?;
+    let previous = device.phone_model_id.clone();
+    let model = match req.phone_model_id {
+        Some(Some(id)) if !id.trim().is_empty() => {
+            Some(offered_entry(&models, id.trim(), previous.as_deref())?)
+        }
+        Some(_) => None,
+        None if text_changed => device
+            .model
+            .as_deref()
+            .and_then(|text| models.find(device.vendor, text)),
+        None => models.entry(previous.as_deref()),
+    };
+    match model {
+        Some(entry) => {
+            let m = &entry.model;
+            if vendor_given && device.vendor != Some(m.vendor) {
+                return Err(ApiError::BadRequest(format!(
+                    "{} {} is a {} phone, not the vendor given",
+                    m.vendor, m.name, m.vendor
+                )));
+            }
+            device.vendor = Some(m.vendor);
+            if device.model.is_none() || (model_id_given && !model_text_given) {
+                device.model = Some(m.name.clone());
+            }
+            device.phone_model_id = Some(m.id.clone());
+            if req.use_model_defaults {
+                take_model_defaults(&mut device, m);
+            }
+        }
+        None => {
+            // A model named that is gone from the catalog stays named,
+            // unless the request changed what the device is.
+            if model_id_given || text_changed {
+                device.phone_model_id = None;
+            }
+            if req.use_model_defaults {
+                return Err(ApiError::BadRequest(
+                    "use_model_defaults: the device is no model in the catalog".to_string(),
+                ));
+            }
+        }
     }
 
     if let Some(keys) = req.line_keys {
@@ -1186,7 +1401,7 @@ pub async fn update_device(
     forget_pending(storage, &device).await;
     crate::v1::redirection::device_changed(&state, &device, &headers, token_in_hand);
 
-    Ok(Json(device.into()))
+    Ok(Json(models.response(device)))
 }
 
 /// Delete device.
@@ -1672,7 +1887,9 @@ pub async fn claim_pending(
     publish_device_changed(&state, &device).await;
     crate::v1::redirection::device_changed(&state, &device, &headers, Some(token.clone()));
     info!(device_id = %device.id, mac = %normalized, "Claimed a pending phone");
-    let mut response = DeviceResponse::from(device);
+    let mut response = ModelContext::load(storage, &tenant.0)
+        .await?
+        .response(device);
     response.provisioning_token = Some(token);
     Ok((StatusCode::CREATED, Json(response)))
 }
@@ -1790,6 +2007,7 @@ pub async fn import_devices(
         return Err(ApiError::BadRequest(message));
     }
     let store = storage.provisioning_store();
+    let models = ModelContext::load(storage, &tenant.0).await?;
     let mut created = Vec::with_capacity(made.len());
     for (device, token) in made {
         storage
@@ -1801,7 +2019,7 @@ pub async fn import_devices(
         }
         publish_device_changed(&state, &device).await;
         crate::v1::redirection::device_changed(&state, &device, &headers, Some(token.clone()));
-        let mut response = DeviceResponse::from(device);
+        let mut response = models.response(device);
         response.provisioning_token = Some(token);
         created.push(response);
     }

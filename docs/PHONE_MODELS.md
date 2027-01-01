@@ -1,6 +1,6 @@
 # Phone models: a catalog for the platform and each tenant
 
-Designed 2026-12-31. Status: agreed 2027-01-01 on every recommendation (§9); not yet implemented.
+Designed 2026-12-31. Status: agreed 2027-01-01 on every recommendation (§9); M1 done (v0.25.920).
 
 ## 1. What happened
 
@@ -167,6 +167,18 @@ One migration, run once:
   seed, the two route sets, `phone_model_id` on devices with the match at
   migration, the device form's dropdown and template field, and the
   `no_template` outcome.
+  Done in v0.25.920: migration 212 (35 platform models across the six
+  vendors), `fcp_core::phone_model` (`catalog_for`, `find_in_catalog`,
+  `template_for`), `/api/v1/phone-models` and `/api/v1/system/phone-models`,
+  the Devices form's Vendor, Model and Template fields with "Other…" and
+  "Use the model's defaults", the Phone models page, and `no_template` in
+  the fetch log. Two things came forward from M2 and M3, as they cost
+  nothing apart: a tenant's model or override may name one of the
+  tenant's own templates (step 2 of §3.3; a platform model names none
+  until M2), and a device made or edited with a `model` the catalog
+  answers to is given that entry. Existing devices were matched at
+  migration; devices a phone's registration or a claim names are still
+  matched in M3.
 - **M2**: platform templates. Nullable `tenant_id`, the starters seeded
   once, overrides and Restore, the template pick of §3.3 reading the
   model's template, the Phone templates page.
