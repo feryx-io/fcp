@@ -11162,6 +11162,11 @@ export interface components {
             /** @description Unset: picked by vendor and model when the phone fetches. */
             config_template_id?: string | null;
             location_id?: string | null;
+            /**
+             * @description Unset: the catalog entry the phone's vendor and model name, if any
+             *     (`docs/PHONE_MODELS.md` §3.5).
+             */
+            phone_model_id?: string | null;
         };
         /** @description Which claims become the user's names. */
         ClaimMapping: {
@@ -13318,6 +13323,11 @@ export interface components {
             owner_username?: string | null;
             config_template_id?: string | null;
             location_id?: string | null;
+            /**
+             * @description Unset: the catalog entry `vendor` and `model` name, if any
+             *     (`docs/PHONE_MODELS.md` §3.5).
+             */
+            phone_model_id?: string | null;
         };
         /** @description Phones by MAC, all made or none. */
         ImportDevicesRequest: {
@@ -16296,6 +16306,13 @@ export interface components {
                 firmware?: string | null;
                 /** Format: int32 */
                 fetches: number;
+                /**
+                 * @description The catalog entry its vendor and model name, which a claim gives
+                 *     the device; unset when the catalog has none (`docs/PHONE_MODELS.md`
+                 *     §3.5): add it to the catalog, or claim it with its model as text.
+                 */
+                phone_model_id?: string | null;
+                phone_model?: string | null;
             }[];
             /** @description The cursor for the next page; null on the last. */
             next_cursor?: string | null;
@@ -18487,6 +18504,13 @@ export interface components {
             firmware?: string | null;
             /** Format: int32 */
             fetches: number;
+            /**
+             * @description The catalog entry its vendor and model name, which a claim gives
+             *     the device; unset when the catalog has none (`docs/PHONE_MODELS.md`
+             *     §3.5): add it to the catalog, or claim it with its model as text.
+             */
+            phone_model_id?: string | null;
+            phone_model?: string | null;
         };
         /**
          * @description One person's presence as the tenant's people see it

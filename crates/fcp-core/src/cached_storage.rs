@@ -591,6 +591,19 @@ impl DeviceStore for CachedDeviceStore {
     ) -> Result<()> {
         self.inner.record_device_registration(id, update).await
     }
+
+    async fn note_reported_model(
+        &self,
+        id: &crate::DeviceId,
+        vendor: Option<crate::config_template::PhoneVendor>,
+        model: &str,
+    ) -> Result<bool> {
+        let changed = self.inner.note_reported_model(id, vendor, model).await?;
+        if changed {
+            self.cache.clear();
+        }
+        Ok(changed)
+    }
 }
 
 #[cfg(test)]

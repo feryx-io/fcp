@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Copy, KeyRound, Smartphone, X } from 'lucide-react'
+import { BookPlus, Copy, KeyRound, Smartphone, X } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -12,6 +13,7 @@ import { configTemplates, devices, provisioning, users } from '@/api/endpoints'
 import { copyText } from '@/lib/clipboard'
 import type { Device, PendingDevice, RedirectionAccount } from '@/types'
 import { useCan } from '@/stores/access'
+import { ModelDialog } from '@/pages/PhoneModelsPage'
 
 /** The tenant's provisioning URL (docs/PROVISIONING.md): shown, copied, and
  * replaced — which stops the old one working. */
@@ -143,7 +145,13 @@ const NONE = '__none'
 export function PendingPhonesCard({ onClaimed }: { onClaimed: (device: Device) => void }) {
   const queryClient = useQueryClient()
   const [claiming, setClaiming] = useState<PendingDevice | null>(null)
+  const [adding, setAdding] = useState<PendingDevice | null>(null)
   const { data: pending = [] } = useQuery({ queryKey: ['provisioning-pending'], queryFn: provisioning.pending })
+  const { data: templates = [] } = useQuery({
+    queryKey: ['config-templates'],
+    queryFn: configTemplates.list,
+    enabled: !!adding,
+  })
   const dismiss = useMutation({
     mutationFn: provisioning.dismiss,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['provisioning-pending'] }),
@@ -173,12 +181,29 @@ export function PendingPhonesCard({ onClaimed }: { onClaimed: (device: Device) =
               <TableRow key={p.mac_address}>
                 <TableCell className="font-mono text-xs">{p.mac_address}</TableCell>
                 <TableCell className="text-sm">
-                  {[p.vendor, p.model, p.firmware].filter(Boolean).join(' ') || '-'}
+                  {[p.vendor, p.model, p.firmware].filter(Boolean).join(' ') || '-'}{' '}
+                  {p.phone_model ? (
+                    <Badge variant="secondary" title="The catalog's model a claim gives it">{p.phone_model}</Badge>
+                  ) : (
+                    p.model && <Badge variant="outline" title="No model in the catalog answers to what it reported">not in catalog</Badge>
+                  )}
                   {p.address && <div className="text-xs text-muted-foreground">{p.address}</div>}
                 </TableCell>
                 <TableCell className="whitespace-nowrap text-sm">{new Date(p.last_seen).toLocaleString()}</TableCell>
                 <TableCell className="text-sm">{p.fetches}</TableCell>
-                <TableCell className="text-right">
+                <TableCell className="whitespace-nowrap text-right">
+                  {!p.phone_model && p.model && (
+                    <>
+                      <Button
+                        requires="POST /phone-models"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setAdding(p)}
+                      >
+                        <BookPlus className="mr-2 h-4 w-4" /> Add to catalog
+                      </Button>{' '}
+                    </>
+                  )}
                   <Button requires="POST /provisioning/pending/:mac/claim" size="sm" onClick={() => setClaiming(p)}>
                     <Smartphone className="mr-2 h-4 w-4" /> Claim
                   </Button>{' '}
@@ -190,6 +215,20 @@ export function PendingPhonesCard({ onClaimed }: { onClaimed: (device: Device) =
             ))}
           </TableBody>
         </Table>
+        {adding && (
+          <ModelDialog
+            scope="tenant"
+            model={null}
+            seed={{ vendor: adding.vendor, name: adding.model ?? '', aliases: adding.model ? [adding.model] : [] }}
+            templates={templates}
+            onClose={() => setAdding(null)}
+            onSaved={() => {
+              setAdding(null)
+              queryClient.invalidateQueries({ queryKey: ['provisioning-pending'] })
+              queryClient.invalidateQueries({ queryKey: ['phone-models'] })
+            }}
+          />
+        )}
         <ClaimDialog
           pending={claiming}
           onClose={() => setClaiming(null)}

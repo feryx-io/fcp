@@ -269,6 +269,40 @@ fn take_model_defaults(device: &mut Device, model: &fcp_core::phone_model::Phone
     device.supports_video = model.video;
 }
 
+/// A new device's phone model (`docs/PHONE_MODELS.md` §3.3, §3.5): the one
+/// named, else the one its model's text answers to for its vendor. Given
+/// one, the device takes its vendor, its name when it has no model text,
+/// and its line keys, BLF and video. A 400 when the model named is another
+/// vendor's than the one `vendor_given`.
+fn adopt_model(
+    models: &ModelContext,
+    device: &mut Device,
+    named: Option<String>,
+    vendor_given: bool,
+) -> Result<(), ApiError> {
+    let entry = match named.and_then(normalize_optional_string) {
+        Some(id) => Some(offered_entry(models, &id, None)?),
+        None => device
+            .model
+            .as_deref()
+            .and_then(|text| models.find(device.vendor, text)),
+    };
+    if let Some(entry) = entry {
+        let m = &entry.model;
+        if vendor_given && device.vendor != Some(m.vendor) {
+            return Err(ApiError::BadRequest(format!(
+                "{} {} is a {} phone, not the vendor given",
+                m.vendor, m.name, m.vendor
+            )));
+        }
+        device.vendor = Some(m.vendor);
+        device.model.get_or_insert_with(|| m.name.clone());
+        device.phone_model_id = Some(m.id.clone());
+        take_model_defaults(device, m);
+    }
+    Ok(())
+}
+
 /// Create device request.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct CreateDeviceRequest {
@@ -1000,26 +1034,7 @@ pub async fn create_device(
     // Its phone model (`docs/PHONE_MODELS.md` §3.3): the one named, else
     // the one its model's text answers to.
     let models = ModelContext::load(storage, &tenant.0).await?;
-    let model = match req.phone_model_id.and_then(normalize_optional_string) {
-        Some(id) => Some(offered_entry(&models, &id, None)?),
-        None => device
-            .model
-            .as_deref()
-            .and_then(|text| models.find(device.vendor, text)),
-    };
-    if let Some(entry) = model {
-        let m = &entry.model;
-        if vendor_given && device.vendor != Some(m.vendor) {
-            return Err(ApiError::BadRequest(format!(
-                "{} {} is a {} phone, not the vendor given",
-                m.vendor, m.name, m.vendor
-            )));
-        }
-        device.vendor = Some(m.vendor);
-        device.model.get_or_insert_with(|| m.name.clone());
-        device.phone_model_id = Some(m.id.clone());
-        take_model_defaults(&mut device, m);
-    }
+    adopt_model(&models, &mut device, req.phone_model_id, vendor_given)?;
     if let Some(keys) = req.line_keys {
         device.line_keys = checked_line_keys(keys)?;
     }
@@ -1644,6 +1659,11 @@ pub struct PendingDeviceResponse {
     pub model: Option<String>,
     pub firmware: Option<String>,
     pub fetches: u32,
+    /// The catalog entry its vendor and model name, which a claim gives
+    /// the device; unset when the catalog has none (`docs/PHONE_MODELS.md`
+    /// §3.5): add it to the catalog, or claim it with its model as text.
+    pub phone_model_id: Option<String>,
+    pub phone_model: Option<String>,
 }
 
 impl From<fcp_core::provisioning::PendingDevice> for PendingDeviceResponse {
@@ -1658,6 +1678,8 @@ impl From<fcp_core::provisioning::PendingDevice> for PendingDeviceResponse {
             model: p.model,
             firmware: p.firmware,
             fetches: p.fetches,
+            phone_model_id: None,
+            phone_model: None,
         }
     }
 }
@@ -1683,11 +1705,23 @@ pub async fn list_pending(
 ) -> Result<impl IntoResponse, ApiError> {
     crate::auth::check_permission(&identity, Permission::DeviceRead, state.deployment_mode)?;
     let storage = require_storage!(state);
+    let models = ModelContext::load(storage, &tenant.0).await?;
     let pending: Vec<PendingDeviceResponse> = provisioning_store(storage)?
         .list_pending_devices(&tenant.0)
         .await?
         .into_iter()
-        .map(Into::into)
+        .map(|p| {
+            let entry = p.model.as_deref().and_then(|m| {
+                let vendor = p
+                    .vendor
+                    .or_else(|| fcp_core::provisioning::vendor_of_mac(&p.mac_address));
+                models.find(vendor, m)
+            });
+            let mut r = PendingDeviceResponse::from(p);
+            r.phone_model_id = entry.map(|e| e.model.id.clone());
+            r.phone_model = entry.map(|e| e.model.name.clone());
+            r
+        })
         .collect();
     Ok(Json(crate::page::paginate(
         pending,
@@ -1719,6 +1753,9 @@ pub struct ClaimDeviceRequest {
     /// Unset: picked by vendor and model when the phone fetches.
     pub config_template_id: Option<String>,
     pub location_id: Option<String>,
+    /// Unset: the catalog entry the phone's vendor and model name, if any
+    /// (`docs/PHONE_MODELS.md` §3.5).
+    pub phone_model_id: Option<String>,
 }
 
 /// One phone to import.
@@ -1734,6 +1771,9 @@ pub struct ImportDeviceRow {
     pub owner_username: Option<String>,
     pub config_template_id: Option<String>,
     pub location_id: Option<String>,
+    /// Unset: the catalog entry `vendor` and `model` name, if any
+    /// (`docs/PHONE_MODELS.md` §3.5).
+    pub phone_model_id: Option<String>,
 }
 
 /// Phones by MAC, all made or none.
@@ -1756,6 +1796,8 @@ const MAX_IMPORT: usize = 1000;
 #[allow(clippy::too_many_arguments)]
 async fn device_for_mac(
     storage: &fcp_core::DynStorage,
+    models: &ModelContext,
+    phone_model_id: Option<String>,
     tenant_id: &TenantId,
     mac: &str,
     name: Option<String>,
@@ -1775,6 +1817,8 @@ async fn device_for_mac(
         None => DeviceType::DeskPhone,
     };
     let model = model.and_then(normalize_optional_string);
+    // Given, or reported by the phone; a MAC's prefix only guesses.
+    let vendor_given = vendor.is_some();
     let vendor = vendor.or_else(|| fcp_core::provisioning::vendor_of_mac(&mac));
     let name = name.and_then(normalize_optional_string).unwrap_or_else(|| {
         [
@@ -1797,6 +1841,7 @@ async fn device_for_mac(
     device.mac_address = Some(mac.clone());
     device.model = model;
     device.vendor = vendor;
+    adopt_model(models, &mut device, phone_model_id, vendor_given)?;
     device.owner_user_id = match (
         owner_user_id.and_then(normalize_optional_string),
         owner_username.and_then(normalize_optional_string),
@@ -1865,8 +1910,11 @@ pub async fn claim_pending(
         .get_pending_device(&tenant.0, &normalized)
         .await?
         .ok_or_else(|| ApiError::NotFound(format!("No pending phone {normalized}")))?;
+    let models = ModelContext::load(storage, &tenant.0).await?;
     let (mut device, token) = device_for_mac(
         storage,
+        &models,
+        req.phone_model_id,
         &tenant.0,
         &normalized,
         req.name,
@@ -1888,9 +1936,7 @@ pub async fn claim_pending(
     publish_device_changed(&state, &device).await;
     crate::v1::redirection::device_changed(&state, &device, &headers, Some(token.clone()));
     info!(device_id = %device.id, mac = %normalized, "Claimed a pending phone");
-    let mut response = ModelContext::load(storage, &tenant.0)
-        .await?
-        .response(device);
+    let mut response = models.response(device);
     response.provisioning_token = Some(token);
     Ok((StatusCode::CREATED, Json(response)))
 }
@@ -1957,6 +2003,7 @@ pub async fn import_devices(
             "At most {MAX_IMPORT} devices at once"
         )));
     }
+    let models = ModelContext::load(storage, &tenant.0).await?;
     let mut made = Vec::with_capacity(req.devices.len());
     let mut faults = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -1975,6 +2022,8 @@ pub async fn import_devices(
             }
             device_for_mac(
                 storage,
+                &models,
+                row.phone_model_id,
                 &tenant.0,
                 &mac,
                 row.name,
@@ -2008,7 +2057,6 @@ pub async fn import_devices(
         return Err(ApiError::BadRequest(message));
     }
     let store = storage.provisioning_store();
-    let models = ModelContext::load(storage, &tenant.0).await?;
     let mut created = Vec::with_capacity(made.len());
     for (device, token) in made {
         storage

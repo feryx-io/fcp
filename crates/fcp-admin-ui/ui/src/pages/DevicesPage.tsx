@@ -769,6 +769,17 @@ export function DevicesPage() {
         }}
       />
 
+      {(() => {
+        // docs/PHONE_MODELS.md §7: devices whose model the catalog lacks.
+        const lacking = items.filter((d) => d.model && !d.phone_model_id).length
+        return lacking > 0 ? (
+          <p className="text-sm text-muted-foreground">
+            {lacking === 1 ? '1 device names a model' : `${lacking} devices name a model`} the catalog lacks: they
+            may match no template. Add the model under Phone models, or pick one for each device.
+          </p>
+        ) : null
+      })()}
+
       {isLoading ? (
         <div className="flex h-32 items-center justify-center text-muted-foreground">Loading...</div>
       ) : (

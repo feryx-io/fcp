@@ -632,6 +632,24 @@ pub async fn serve_file(
                 return Fetched::Refused("unauthorized", StatusCode::UNAUTHORIZED);
             }
         }
+        // A device with no model is what the phone says it is, and the
+        // catalog's entry for that (`docs/PHONE_MODELS.md` §3.5).
+        let device = match (&device.model, hint.model.as_deref()) {
+            (None, Some(model)) => {
+                match storage.note_reported_model(&device.id, hint.vendor, model).await {
+                    Ok(true) => match storage.get_device(&device.id).await {
+                        Ok(Some(d)) => d,
+                        _ => device,
+                    },
+                    Ok(false) => device,
+                    Err(e) => {
+                        tracing::warn!(device_id = %device.id, error = %e, "Could not keep a phone's model");
+                        device
+                    }
+                }
+            }
+            _ => device,
+        };
         if master {
             if !device.enabled {
                 return Fetched::Refused("not_served", StatusCode::NOT_FOUND);

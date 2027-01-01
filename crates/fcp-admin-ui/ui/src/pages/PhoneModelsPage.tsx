@@ -18,7 +18,7 @@ const VENDORS = ['yealink', 'polycom', 'grandstream', 'cisco', 'fanvil', 'snom']
 const AUTOMATIC = '__automatic__'
 const ALL = '__all__'
 
-type Scope = 'tenant' | 'platform'
+export type Scope = 'tenant' | 'platform'
 
 /** Phone models (docs/PHONE_MODELS.md): the catalog a device's model is
  * picked from. The platform's models are offered to every tenant; a tenant
@@ -241,22 +241,26 @@ function overrideTemplate(m: PhoneModel): string | null {
   return m.override_id ? m.template_id ?? null : null
 }
 
-function ModelDialog({
+/** A model made or changed; `seed` fills a new one, as "Add to catalog"
+ * does with what a phone reported (docs/PHONE_MODELS.md §3.5). */
+export function ModelDialog({
   scope,
   model,
+  seed,
   templates,
   onClose,
   onSaved,
 }: {
   scope: Scope
   model: PhoneModel | null
+  seed?: { vendor?: string | null; name?: string; aliases?: string[] }
   templates: ConfigTemplate[]
   onClose: () => void
   onSaved: () => void
 }) {
-  const [vendor, setVendor] = useState(model?.vendor ?? 'yealink')
-  const [name, setName] = useState(model?.name ?? '')
-  const [aliases, setAliases] = useState((model?.aliases ?? []).join(', '))
+  const [vendor, setVendor] = useState(model?.vendor ?? seed?.vendor ?? 'yealink')
+  const [name, setName] = useState(model?.name ?? seed?.name ?? '')
+  const [aliases, setAliases] = useState((model?.aliases ?? seed?.aliases ?? []).join(', '))
   const [lineKeys, setLineKeys] = useState(String(model?.line_keys ?? 1))
   const [blf, setBlf] = useState(model?.blf ?? false)
   const [video, setVideo] = useState(model?.video ?? false)

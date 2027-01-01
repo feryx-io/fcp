@@ -31,6 +31,8 @@ class ClaimDeviceRequest:
             owner_username (None | str | Unset):
             config_template_id (None | str | Unset): Unset: picked by vendor and model when the phone fetches.
             location_id (None | str | Unset):
+            phone_model_id (None | str | Unset): Unset: the catalog entry the phone's vendor and model name, if any
+                (`docs/PHONE_MODELS.md` §3.5).
      """
 
     name: None | str | Unset = UNSET
@@ -39,6 +41,7 @@ class ClaimDeviceRequest:
     owner_username: None | str | Unset = UNSET
     config_template_id: None | str | Unset = UNSET
     location_id: None | str | Unset = UNSET
+    phone_model_id: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -82,6 +85,12 @@ class ClaimDeviceRequest:
         else:
             location_id = self.location_id
 
+        phone_model_id: None | str | Unset
+        if isinstance(self.phone_model_id, Unset):
+            phone_model_id = UNSET
+        else:
+            phone_model_id = self.phone_model_id
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -99,6 +108,8 @@ class ClaimDeviceRequest:
             field_dict["config_template_id"] = config_template_id
         if location_id is not UNSET:
             field_dict["location_id"] = location_id
+        if phone_model_id is not UNSET:
+            field_dict["phone_model_id"] = phone_model_id
 
         return field_dict
 
@@ -167,6 +178,16 @@ class ClaimDeviceRequest:
         location_id = _parse_location_id(d.pop("location_id", UNSET))
 
 
+        def _parse_phone_model_id(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        phone_model_id = _parse_phone_model_id(d.pop("phone_model_id", UNSET))
+
+
         claim_device_request = cls(
             name=name,
             device_type=device_type,
@@ -174,6 +195,7 @@ class ClaimDeviceRequest:
             owner_username=owner_username,
             config_template_id=config_template_id,
             location_id=location_id,
+            phone_model_id=phone_model_id,
         )
 
 

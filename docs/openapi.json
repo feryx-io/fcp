@@ -36737,6 +36737,13 @@
               "string",
               "null"
             ]
+          },
+          "phone_model_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Unset: the catalog entry the phone's vendor and model name, if any\n(`docs/PHONE_MODELS.md` §3.5)."
           }
         }
       },
@@ -43281,6 +43288,13 @@
               "string",
               "null"
             ]
+          },
+          "phone_model_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Unset: the catalog entry `vendor` and `model` name, if any\n(`docs/PHONE_MODELS.md` §3.5)."
           }
         }
       },
@@ -52018,6 +52032,19 @@
                   "type": "integer",
                   "format": "int32",
                   "minimum": 0
+                },
+                "phone_model_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The catalog entry its vendor and model name, which a claim gives\nthe device; unset when the catalog has none (`docs/PHONE_MODELS.md`\n§3.5): add it to the catalog, or claim it with its model as text."
+                },
+                "phone_model": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               }
             }
@@ -58671,6 +58698,19 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "phone_model_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The catalog entry its vendor and model name, which a claim gives\nthe device; unset when the catalog has none (`docs/PHONE_MODELS.md`\n§3.5): add it to the catalog, or claim it with its model as text."
+          },
+          "phone_model": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

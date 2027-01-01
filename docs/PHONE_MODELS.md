@@ -1,6 +1,6 @@
 # Phone models: a catalog for the platform and each tenant
 
-Designed 2026-12-31. Status: agreed 2027-01-01 on every recommendation (§9); M1 done (v0.25.920), M2 done (v0.25.921).
+Designed 2026-12-31. Status: agreed 2027-01-01 on every recommendation (§9); M1 done (v0.25.920), M2 done (v0.25.921), M3 done (v0.25.922).
 
 ## 1. What happened
 
@@ -195,6 +195,14 @@ One migration, run once:
   own until M4.
 - **M3**: matching what phones report. Pending phones, imports and claims
   matched by alias, and "Add to catalog".
+  Done in v0.25.922: the pending list's `phone_model_id` and `phone_model`,
+  a claim's and an import row's entry (named, else by vendor and model,
+  with the model's capabilities, a named entry of another vendor refused),
+  a device's entry from the model its registration or fetch reports where
+  it has none (capabilities untouched; `DeviceStore::note_reported_model`
+  and the Postgres store matching after a registration), "Add to catalog"
+  on a pending phone the catalog lacks, and the Devices page's count of
+  devices whose model the catalog lacks.
 - **M4**: sites. Both tables journaled and synced, and refused at a
   site's admin.
 

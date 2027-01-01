@@ -133,3 +133,43 @@ impl PhoneModelStore for PostgresStorage {
         Ok(n.max(0) as u64)
     }
 }
+
+impl PostgresStorage {
+    /// Gives a device with a model but no catalog entry the entry its
+    /// model names for its vendor, as the Devices form does
+    /// (`docs/PHONE_MODELS.md` §3.5): what a phone reported at its
+    /// registration or fetch. Its capabilities stay its own. Whether one
+    /// was given.
+    pub(crate) async fn match_device_phone_model(&self, id: &str) -> anyhow::Result<bool> {
+        let Some(row) = sqlx::query(
+            "SELECT tenant_id, vendor, model FROM devices
+             WHERE id = $1 AND phone_model_id IS NULL AND model IS NOT NULL",
+        )
+        .bind(id)
+        .fetch_optional(self.writes())
+        .await?
+        else {
+            return Ok(false);
+        };
+        let tenant = TenantId::from_str(&row.try_get::<String, _>("tenant_id")?)?;
+        let vendor = row
+            .try_get::<Option<String>, _>("vendor")?
+            .and_then(|v| v.parse().ok());
+        let model: String = row.try_get("model")?;
+        let catalog = self.catalog_for_tenant(&tenant).await?;
+        let Some(entry) = fcp_core::phone_model::find_in_catalog(&catalog, vendor, &model) else {
+            return Ok(false);
+        };
+        let done = sqlx::query(
+            "UPDATE devices SET phone_model_id = $2, vendor = COALESCE(vendor, $3),
+                                updated_at = now()
+             WHERE id = $1 AND phone_model_id IS NULL",
+        )
+        .bind(id)
+        .bind(&entry.model.id)
+        .bind(entry.model.vendor.to_string())
+        .execute(self.writes())
+        .await?;
+        Ok(done.rows_affected() > 0)
+    }
+}
