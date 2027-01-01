@@ -27618,6 +27618,536 @@
         }
       }
     },
+    "/api/v1/phone-models": {
+      "get": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "GET /api/v1/phone-models — the catalog the tenant sees (§3.2): the\nplatform's models with its overrides laid on, then its own. Hidden and\ndiscontinued models are listed, marked.",
+        "operationId": "phone_models_list_catalog",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "vendor",
+            "in": "query",
+            "description": "Only this vendor's.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_PhoneModelView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "POST /api/v1/phone-models — a model of the tenant's own.",
+        "operationId": "phone_models_create_model",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhoneModelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneModelView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/phone-models/{id}": {
+      "get": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "GET /api/v1/phone-models/:id — one entry of the tenant's catalog.",
+        "operationId": "phone_models_get_entry",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneModelView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "PUT /api/v1/phone-models/:id — replace one of the tenant's own models.",
+        "operationId": "phone_models_update_model",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhoneModelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneModelView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "DELETE /api/v1/phone-models/:id — one of the tenant's own models,\nwhile no device is it.",
+        "operationId": "phone_models_delete_model",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/phone-models/{id}/override": {
+      "put": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "PUT /api/v1/phone-models/:id/override — the tenant's template for a\nplatform model, or the model hidden from it.",
+        "operationId": "phone_models_put_override",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhoneModelOverrideRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneModelView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "DELETE /api/v1/phone-models/:id/override — the platform model as the\nplatform has it again.",
+        "operationId": "phone_models_delete_override",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneModelView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/phone-models": {
+      "get": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "GET /api/v1/system/phone-models — the platform's models.",
+        "operationId": "phone_models_list_platform",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "vendor",
+            "in": "query",
+            "description": "Only this vendor's.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_PhoneModelView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "POST /api/v1/system/phone-models — a model offered to every tenant.",
+        "operationId": "phone_models_create_platform",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhoneModelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneModelView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/phone-models/{id}": {
+      "get": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "GET /api/v1/system/phone-models/:id — one platform model.",
+        "operationId": "phone_models_get_platform",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneModelView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "PUT /api/v1/system/phone-models/:id — replace a platform model; every\ntenant sees the change at once.",
+        "operationId": "phone_models_update_platform",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhoneModelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneModelView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "DELETE /api/v1/system/phone-models/:id — a platform model no device of\nany tenant is, with every tenant's override of it. Marking it\ndiscontinued keeps it for the phones that are it.",
+        "operationId": "phone_models_delete_platform",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/parking/lots": {
       "get": {
         "tags": [
@@ -36923,6 +37453,13 @@
             ],
             "description": "The phone's vendor (`docs/PROVISIONING.md` §5); unset, read from\nthe MAC where its prefix is a vendor's."
           },
+          "phone_model_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The catalog entry it is (`GET /phone-models`). Its vendor and name\nfill `vendor` and `model` when they are unset, and its line keys,\nBLF and video are the device's unless given. Unset, a `model` the\ncatalog answers to names its entry."
+          },
           "sip_uri": {
             "type": [
               "string",
@@ -39454,7 +39991,7 @@
           },
           "outcome": {
             "type": "string",
-            "description": "`served`, `unauthorized`, `not_served` (disabled, or no template)…"
+            "description": "`served`, `unauthorized`, `not_served` (disabled, or it failed to\nrender), `no_template` (no template applies to it)…"
           }
         }
       },
@@ -39571,6 +40108,30 @@
               "null"
             ],
             "description": "`yealink`, `polycom`, `grandstream`, `cisco`, `fanvil` or `snom`:\nwith the model, it picks the template when the device names none."
+          },
+          "phone_model_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The catalog entry the device is (`docs/PHONE_MODELS.md` §3.3), and\nits name. Unset, `model` is text no entry answers to."
+          },
+          "phone_model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "template": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeviceTemplate",
+                "description": "The template the device gets and how: the one it names (`device`),\nits model's (`model`) or picked by vendor and pattern\n(`automatic`). Unset, no template applies and the phone is served\nnothing."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "firmware_version": {
             "type": [
@@ -39744,6 +40305,26 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "DeviceTemplate": {
+        "type": "object",
+        "description": "The template a device gets (`docs/PHONE_MODELS.md` §3.3).",
+        "required": [
+          "id",
+          "name",
+          "source"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/TemplateSource"
           }
         }
       },
@@ -46992,7 +47573,7 @@
                 },
                 "outcome": {
                   "type": "string",
-                  "description": "`served`, `unauthorized`, `not_served` (disabled, or no template)…"
+                  "description": "`served`, `unauthorized`, `not_served` (disabled, or it failed to\nrender), `no_template` (no template applies to it)…"
                 }
               }
             }
@@ -47074,6 +47655,30 @@
                     "null"
                   ],
                   "description": "`yealink`, `polycom`, `grandstream`, `cisco`, `fanvil` or `snom`:\nwith the model, it picks the template when the device names none."
+                },
+                "phone_model_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The catalog entry the device is (`docs/PHONE_MODELS.md` §3.3), and\nits name. Unset, `model` is text no entry answers to."
+                },
+                "phone_model": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "template": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DeviceTemplate",
+                      "description": "The template the device gets and how: the one it names (`device`),\nits model's (`model`) or picked by vendor and pattern\n(`automatic`). Unset, no template applies and the phone is served\nnothing."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "firmware_version": {
                   "type": [
@@ -51273,6 +51878,126 @@
                     "string",
                     "null"
                   ]
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "updated_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
+      "Page_PhoneModelView": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One model as the API shows it: a platform model as a tenant sees it\n(its override laid on), a tenant's own, or a platform row.",
+              "required": [
+                "id",
+                "vendor",
+                "name",
+                "aliases",
+                "line_keys",
+                "blf",
+                "video",
+                "sidecar",
+                "discontinued",
+                "platform",
+                "hidden",
+                "devices",
+                "created_at",
+                "updated_at"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "vendor": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "aliases": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "line_keys": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "Line keys on the phone: a new device's lines.",
+                  "minimum": 0
+                },
+                "blf": {
+                  "type": "boolean"
+                },
+                "video": {
+                  "type": "boolean"
+                },
+                "sidecar": {
+                  "type": "boolean"
+                },
+                "template_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The template a device of the model gets when it names none; unset,\none is picked by vendor and pattern against the model's names."
+                },
+                "discontinued": {
+                  "type": "boolean",
+                  "description": "Still matched, not offered for new devices."
+                },
+                "platform": {
+                  "type": "boolean",
+                  "description": "The platform's, offered to every tenant."
+                },
+                "hidden": {
+                  "type": "boolean",
+                  "description": "Not offered to this tenant (its override hides it)."
+                },
+                "override_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The tenant's override of the platform model, when it has one."
+                },
+                "devices": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "How many of the tenant's devices are it (the platform's view:\nevery tenant's).",
+                  "minimum": 0
                 },
                 "created_at": {
                   "type": "string",
@@ -57793,6 +58518,169 @@
               "string",
               "null"
             ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PhoneModelOverrideRequest": {
+        "type": "object",
+        "description": "A tenant's override of a platform model.",
+        "properties": {
+          "template_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "One of the tenant's templates, for its devices of the model."
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "Not offered to the tenant. A device that is it keeps it."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PhoneModelRequest": {
+        "type": "object",
+        "description": "A model as it is written; a `PUT` replaces it whole.",
+        "required": [
+          "vendor",
+          "name"
+        ],
+        "properties": {
+          "vendor": {
+            "type": "string",
+            "description": "`yealink`, `polycom`, `grandstream`, `cisco`, `fanvil` or `snom`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Other spellings that name it: a User-Agent's, a marketing name."
+          },
+          "line_keys": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "One when unset.",
+            "minimum": 0
+          },
+          "blf": {
+            "type": "boolean"
+          },
+          "video": {
+            "type": "boolean"
+          },
+          "sidecar": {
+            "type": "boolean"
+          },
+          "template_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "One of the tenant's templates. A platform model names none until\ntemplates can be the platform's (`docs/PHONE_MODELS.md` M2)."
+          },
+          "discontinued": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PhoneModelView": {
+        "type": "object",
+        "description": "One model as the API shows it: a platform model as a tenant sees it\n(its override laid on), a tenant's own, or a platform row.",
+        "required": [
+          "id",
+          "vendor",
+          "name",
+          "aliases",
+          "line_keys",
+          "blf",
+          "video",
+          "sidecar",
+          "discontinued",
+          "platform",
+          "hidden",
+          "devices",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "vendor": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "line_keys": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Line keys on the phone: a new device's lines.",
+            "minimum": 0
+          },
+          "blf": {
+            "type": "boolean"
+          },
+          "video": {
+            "type": "boolean"
+          },
+          "sidecar": {
+            "type": "boolean"
+          },
+          "template_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The template a device of the model gets when it names none; unset,\none is picked by vendor and pattern against the model's names."
+          },
+          "discontinued": {
+            "type": "boolean",
+            "description": "Still matched, not offered for new devices."
+          },
+          "platform": {
+            "type": "boolean",
+            "description": "The platform's, offered to every tenant."
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "Not offered to this tenant (its override hides it)."
+          },
+          "override_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The tenant's override of the platform model, when it has one."
+          },
+          "devices": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of the tenant's devices are it (the platform's view:\nevery tenant's).",
+            "minimum": 0
           },
           "created_at": {
             "type": "string",
@@ -67345,6 +68233,15 @@
           }
         }
       },
+      "TemplateSource": {
+        "type": "string",
+        "description": "How a device came by its template (§3.3).",
+        "enum": [
+          "device",
+          "model",
+          "automatic"
+        ]
+      },
       "TenantBackups": {
         "type": "object",
         "description": "What a tenant sees of the platform's backups.",
@@ -68663,6 +69560,17 @@
               "null"
             ],
             "description": "The phone's vendor; an empty string clears it."
+          },
+          "phone_model_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The catalog entry it is; `null` or an empty string makes its model\nfree text (\"Other…\"). Unset while `model` or `vendor` changes, the\nentry the new text answers to. Its capabilities stay the device's\nown unless `use_model_defaults`."
+          },
+          "use_model_defaults": {
+            "type": "boolean",
+            "description": "Take the model's line keys, BLF and video as the device's."
           },
           "firmware_version": {
             "type": [

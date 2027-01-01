@@ -10,6 +10,7 @@ import type {
   RelayView, RelayInput, PlatformRelay, TenantRelay, RelayTestResult,
   DeliveryView, DeliveryStatus, DeliveryKind,
   ParkingLot, ParkingLotRequest, ParkedCall,
+  PhoneModel, PhoneModelRequest, PhoneModelOverrideRequest,
   HuntGroup, HuntGroupRequest, PickupGroup, PickupGroupRequest,
   AccountCodePolicy, AccountCodePolicyRequest, ClientMatterCode, ClientMatterCodeRequest,
   AuthorizationCode, AuthorizationCodeRequest, HeaderRule, HeaderRuleRequest, PushApp, PushAppRequest, PlatformSpeechProvider, PlatformSpeechProviderRequest,
@@ -971,6 +972,29 @@ export const accountCodes = {
       apiClient.put<AuthorizationCode>(`/account-codes/authorization-codes/${encodeURIComponent(id)}`, data),
     delete: (id: string) =>
       apiClient.delete<void>(`/account-codes/authorization-codes/${encodeURIComponent(id)}`),
+  },
+}
+
+// Phone models (docs/PHONE_MODELS.md): the tenant's catalog and the platform's.
+export const phoneModels = {
+  /** The catalog the tenant sees: the platform's with its overrides, then its own. */
+  list: () => apiClient.getAll<PhoneModel>('/phone-models'),
+  create: (data: PhoneModelRequest) => apiClient.post<PhoneModel>('/phone-models', data),
+  update: (id: string, data: PhoneModelRequest) =>
+    apiClient.put<PhoneModel>(`/phone-models/${encodeURIComponent(id)}`, data),
+  delete: (id: string) => apiClient.delete<void>(`/phone-models/${encodeURIComponent(id)}`),
+  /** A platform model's template for this tenant, or the model hidden. */
+  override: (id: string, data: PhoneModelOverrideRequest) =>
+    apiClient.put<PhoneModel>(`/phone-models/${encodeURIComponent(id)}/override`, data),
+  /** The platform model as the platform has it again. */
+  restore: (id: string) =>
+    apiClient.delete<PhoneModel>(`/phone-models/${encodeURIComponent(id)}/override`),
+  platform: {
+    list: () => apiClient.getAll<PhoneModel>('/system/phone-models'),
+    create: (data: PhoneModelRequest) => apiClient.post<PhoneModel>('/system/phone-models', data),
+    update: (id: string, data: PhoneModelRequest) =>
+      apiClient.put<PhoneModel>(`/system/phone-models/${encodeURIComponent(id)}`, data),
+    delete: (id: string) => apiClient.delete<void>(`/system/phone-models/${encodeURIComponent(id)}`),
   },
 }
 

@@ -15,6 +15,7 @@ import datetime
 
 if TYPE_CHECKING:
   from ..models.device_line import DeviceLine
+  from ..models.device_template import DeviceTemplate
   from ..models.e911_address_response import E911AddressResponse
   from ..models.line_key import LineKey
 
@@ -53,6 +54,10 @@ class PageDeviceResponseDataItem:
             model (None | str | Unset):
             vendor (None | str | Unset): `yealink`, `polycom`, `grandstream`, `cisco`, `fanvil` or `snom`:
                 with the model, it picks the template when the device names none.
+            phone_model_id (None | str | Unset): The catalog entry the device is (`docs/PHONE_MODELS.md` §3.3), and
+                its name. Unset, `model` is text no entry answers to.
+            phone_model (None | str | Unset):
+            template (DeviceTemplate | None | Unset):
             firmware_version (None | str | Unset):
             firmware_target_version (None | str | Unset): The version its tenant's firmware target points it at
                 (`docs/PROVISIONING.md` §11), and whether it runs it: `current`,
@@ -97,6 +102,9 @@ class PageDeviceResponseDataItem:
     mac_address: None | str | Unset = UNSET
     model: None | str | Unset = UNSET
     vendor: None | str | Unset = UNSET
+    phone_model_id: None | str | Unset = UNSET
+    phone_model: None | str | Unset = UNSET
+    template: DeviceTemplate | None | Unset = UNSET
     firmware_version: None | str | Unset = UNSET
     firmware_target_version: None | str | Unset = UNSET
     firmware_status: FirmwareStatus | None | Unset = UNSET
@@ -122,6 +130,7 @@ class PageDeviceResponseDataItem:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.device_line import DeviceLine # noqa: PLC0415
+        from ..models.device_template import DeviceTemplate # noqa: PLC0415
         from ..models.e911_address_response import E911AddressResponse # noqa: PLC0415
         from ..models.line_key import LineKey # noqa: PLC0415
         id = self.id
@@ -187,6 +196,26 @@ class PageDeviceResponseDataItem:
             vendor = UNSET
         else:
             vendor = self.vendor
+
+        phone_model_id: None | str | Unset
+        if isinstance(self.phone_model_id, Unset):
+            phone_model_id = UNSET
+        else:
+            phone_model_id = self.phone_model_id
+
+        phone_model: None | str | Unset
+        if isinstance(self.phone_model, Unset):
+            phone_model = UNSET
+        else:
+            phone_model = self.phone_model
+
+        template: dict[str, Any] | None | Unset
+        if isinstance(self.template, Unset):
+            template = UNSET
+        elif isinstance(self.template, DeviceTemplate):
+            template = self.template.to_dict()
+        else:
+            template = self.template
 
         firmware_version: None | str | Unset
         if isinstance(self.firmware_version, Unset):
@@ -324,6 +353,12 @@ class PageDeviceResponseDataItem:
             field_dict["model"] = model
         if vendor is not UNSET:
             field_dict["vendor"] = vendor
+        if phone_model_id is not UNSET:
+            field_dict["phone_model_id"] = phone_model_id
+        if phone_model is not UNSET:
+            field_dict["phone_model"] = phone_model
+        if template is not UNSET:
+            field_dict["template"] = template
         if firmware_version is not UNSET:
             field_dict["firmware_version"] = firmware_version
         if firmware_target_version is not UNSET:
@@ -366,6 +401,7 @@ class PageDeviceResponseDataItem:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.device_line import DeviceLine # noqa: PLC0415
+        from ..models.device_template import DeviceTemplate # noqa: PLC0415
         from ..models.e911_address_response import E911AddressResponse # noqa: PLC0415
         from ..models.line_key import LineKey # noqa: PLC0415
         d = dict(src_dict)
@@ -454,6 +490,46 @@ class PageDeviceResponseDataItem:
             return cast(None | str | Unset, data)
 
         vendor = _parse_vendor(d.pop("vendor", UNSET))
+
+
+        def _parse_phone_model_id(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        phone_model_id = _parse_phone_model_id(d.pop("phone_model_id", UNSET))
+
+
+        def _parse_phone_model(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        phone_model = _parse_phone_model(d.pop("phone_model", UNSET))
+
+
+        def _parse_template(data: object) -> DeviceTemplate | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                template_type_0 = DeviceTemplate.from_dict(data)
+
+
+
+                return template_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(DeviceTemplate | None | Unset, data)
+
+        template = _parse_template(d.pop("template", UNSET))
 
 
         def _parse_firmware_version(data: object) -> None | str | Unset:
@@ -677,6 +753,9 @@ class PageDeviceResponseDataItem:
             mac_address=mac_address,
             model=model,
             vendor=vendor,
+            phone_model_id=phone_model_id,
+            phone_model=phone_model,
+            template=template,
             firmware_version=firmware_version,
             firmware_target_version=firmware_target_version,
             firmware_status=firmware_status,

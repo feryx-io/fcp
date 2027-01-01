@@ -4101,6 +4101,7 @@ pub struct DynStorage {
     contact_store: Option<Arc<dyn crate::contact::ContactStore>>,
     presence_status_store: Option<Arc<dyn crate::presence_status::PresenceStatusStore>>,
     parking_lot_store: Option<Arc<dyn crate::parking::ParkingLotStore>>,
+    phone_model_store: Option<Arc<dyn crate::phone_model::PhoneModelStore>>,
     pbx_group_store: Option<Arc<dyn crate::pbx_groups::PbxGroupStore>>,
     account_code_store: Option<Arc<dyn crate::account_codes::AccountCodeStore>>,
     line_label_store: Option<Arc<dyn crate::line_label::LineLabelStore>>,
@@ -4203,6 +4204,7 @@ impl DynStorage {
             contact_store: None,
             presence_status_store: None,
             parking_lot_store: None,
+            phone_model_store: None,
             pbx_group_store: None,
             account_code_store: None,
             line_label_store: None,
@@ -4314,6 +4316,7 @@ impl DynStorage {
             contact_store: None,
             presence_status_store: None,
             parking_lot_store: None,
+            phone_model_store: None,
             pbx_group_store: None,
             account_code_store: None,
             line_label_store: None,
@@ -4706,6 +4709,15 @@ impl DynStorage {
         self
     }
 
+    /// Attach the store of phone models (`docs/PHONE_MODELS.md`).
+    pub fn with_phone_model_store(
+        mut self,
+        store: Arc<dyn crate::phone_model::PhoneModelStore>,
+    ) -> Self {
+        self.phone_model_store = Some(store);
+        self
+    }
+
     /// Attach the store of users' names for their lines.
     pub fn with_line_label_store(
         mut self,
@@ -4765,6 +4777,12 @@ impl DynStorage {
     /// Tenants' parking lots (`docs/PARKING.md`), when attached.
     pub fn parking_lot_store(&self) -> Option<&Arc<dyn crate::parking::ParkingLotStore>> {
         self.parking_lot_store.as_ref()
+    }
+
+    /// The platform's and tenants' phone models (`docs/PHONE_MODELS.md`),
+    /// when attached.
+    pub fn phone_model_store(&self) -> Option<&Arc<dyn crate::phone_model::PhoneModelStore>> {
+        self.phone_model_store.as_ref()
     }
 
     /// Users' own contacts (`docs/RECORD_AND_CONTACTS.md` §3), when attached.

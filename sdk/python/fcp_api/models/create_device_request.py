@@ -40,6 +40,10 @@ class CreateDeviceRequest:
             model (None | str | Unset):
             vendor (None | str | Unset): The phone's vendor (`docs/PROVISIONING.md` §5); unset, read from
                 the MAC where its prefix is a vendor's.
+            phone_model_id (None | str | Unset): The catalog entry it is (`GET /phone-models`). Its vendor and name
+                fill `vendor` and `model` when they are unset, and its line keys,
+                BLF and video are the device's unless given. Unset, a `model` the
+                catalog answers to names its entry.
             sip_uri (None | str | Unset):
             max_lines (int | None | Unset):
             supports_video (bool | None | Unset):
@@ -65,6 +69,7 @@ class CreateDeviceRequest:
     mac_address: None | str | Unset = UNSET
     model: None | str | Unset = UNSET
     vendor: None | str | Unset = UNSET
+    phone_model_id: None | str | Unset = UNSET
     sip_uri: None | str | Unset = UNSET
     max_lines: int | None | Unset = UNSET
     supports_video: bool | None | Unset = UNSET
@@ -134,6 +139,12 @@ class CreateDeviceRequest:
             vendor = UNSET
         else:
             vendor = self.vendor
+
+        phone_model_id: None | str | Unset
+        if isinstance(self.phone_model_id, Unset):
+            phone_model_id = UNSET
+        else:
+            phone_model_id = self.phone_model_id
 
         sip_uri: None | str | Unset
         if isinstance(self.sip_uri, Unset):
@@ -246,6 +257,8 @@ class CreateDeviceRequest:
             field_dict["model"] = model
         if vendor is not UNSET:
             field_dict["vendor"] = vendor
+        if phone_model_id is not UNSET:
+            field_dict["phone_model_id"] = phone_model_id
         if sip_uri is not UNSET:
             field_dict["sip_uri"] = sip_uri
         if max_lines is not UNSET:
@@ -355,6 +368,16 @@ class CreateDeviceRequest:
             return cast(None | str | Unset, data)
 
         vendor = _parse_vendor(d.pop("vendor", UNSET))
+
+
+        def _parse_phone_model_id(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        phone_model_id = _parse_phone_model_id(d.pop("phone_model_id", UNSET))
 
 
         def _parse_sip_uri(data: object) -> None | str | Unset:
@@ -528,6 +551,7 @@ class CreateDeviceRequest:
             mac_address=mac_address,
             model=model,
             vendor=vendor,
+            phone_model_id=phone_model_id,
             sip_uri=sip_uri,
             max_lines=max_lines,
             supports_video=supports_video,

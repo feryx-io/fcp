@@ -53,8 +53,9 @@ pub struct DeviceFetch {
     pub address: Option<String>,
     pub user_agent: Option<String>,
     /// `served`, `pending` (a MAC nobody has a device for, noted to be
-    /// claimed), `unknown_device`, `not_served`, `unauthorized`,
-    /// `not_a_device_file`, `network_refused`.
+    /// claimed), `unknown_device`, `not_served`, `no_template` (no template
+    /// applies to its device), `unauthorized`, `not_a_device_file`,
+    /// `network_refused`.
     pub outcome: String,
 }
 

@@ -34,6 +34,7 @@ const GroupsPage = lazy(() => import('@/pages/GroupsPage').then((m) => ({ defaul
 const TemplatesPage = lazy(() => import('@/pages/TemplatesPage').then((m) => ({ default: m.TemplatesPage })))
 const BrandingPage = lazy(() => import('@/pages/BrandingPage').then((m) => ({ default: m.BrandingPage })))
 const FirmwarePage = lazy(() => import('@/pages/FirmwarePage').then((m) => ({ default: m.FirmwarePage })))
+const PhoneModelsPage = lazy(() => import('@/pages/PhoneModelsPage').then((m) => ({ default: m.PhoneModelsPage })))
 const SchedulesPage = lazy(() => import('@/pages/SchedulesPage').then((m) => ({ default: m.SchedulesPage })))
 const LcrRoutesPage = lazy(() => import('@/pages/LcrRoutesPage').then((m) => ({ default: m.LcrRoutesPage })))
 const FlowsPage = lazy(() => import('@/pages/FlowsPage').then((m) => ({ default: m.FlowsPage })))
@@ -174,6 +175,7 @@ export function App() {
               <Route path="groups" element={<Suspense fallback={<PageLoader />}><GroupsPage /></Suspense>} />
               <Route path="templates" element={<Suspense fallback={<PageLoader />}><TemplatesPage /></Suspense>} />
               <Route path="firmware" element={<Suspense fallback={<PageLoader />}><FirmwarePage /></Suspense>} />
+              <Route path="phone-models" element={<Suspense fallback={<PageLoader />}><TenantScope what="Phone models"><PhoneModelsPage /></TenantScope></Suspense>} />
               <Route path="branding" element={<Suspense fallback={<PageLoader />}><BrandingPage /></Suspense>} />
               <Route path="classes-of-service" element={<Suspense fallback={<PageLoader />}><TenantScope what="Classes of service"><ClassesOfServicePage /></TenantScope></Suspense>} />
               <Route path="hoteling" element={<Suspense fallback={<PageLoader />}><HotelingPage /></Suspense>} />

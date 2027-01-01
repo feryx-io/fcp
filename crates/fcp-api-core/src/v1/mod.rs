@@ -49,6 +49,7 @@ pub mod metrics;
 pub(crate) mod numbers;
 pub mod parking;
 pub mod pbx_groups;
+pub mod phone_models;
 pub mod phone_numbers;
 pub mod platform_webhooks;
 pub mod presence;
@@ -613,6 +614,17 @@ pub fn router() -> Router<ApiState> {
         .route(
             "/system/email/relay/test",
             post(email_relay::test_platform_relay),
+        )
+        // docs/PHONE_MODELS.md §4.
+        .route(
+            "/system/phone-models",
+            get(phone_models::list_platform).post(phone_models::create_platform),
+        )
+        .route(
+            "/system/phone-models/:id",
+            get(phone_models::get_platform)
+                .put(phone_models::update_platform)
+                .delete(phone_models::delete_platform),
         )
         // docs/SNMP.md §3.
         .route(
@@ -1563,6 +1575,21 @@ pub fn router() -> Router<ApiState> {
             get(account_codes::get_authorization_code)
                 .put(account_codes::update_authorization_code)
                 .delete(account_codes::delete_authorization_code),
+        )
+        // docs/PHONE_MODELS.md §4.
+        .route(
+            "/phone-models",
+            get(phone_models::list_catalog).post(phone_models::create_model),
+        )
+        .route(
+            "/phone-models/:id",
+            get(phone_models::get_entry)
+                .put(phone_models::update_model)
+                .delete(phone_models::delete_model),
+        )
+        .route(
+            "/phone-models/:id/override",
+            put(phone_models::put_override).delete(phone_models::delete_override),
         )
         .route(
             "/parking/lots",

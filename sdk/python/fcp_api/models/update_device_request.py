@@ -39,6 +39,11 @@ class UpdateDeviceRequest:
             mac_address (None | str | Unset):
             model (None | str | Unset):
             vendor (None | str | Unset): The phone's vendor; an empty string clears it.
+            phone_model_id (None | str | Unset): The catalog entry it is; `null` or an empty string makes its model
+                free text ("Other…"). Unset while `model` or `vendor` changes, the
+                entry the new text answers to. Its capabilities stay the device's
+                own unless `use_model_defaults`.
+            use_model_defaults (bool | Unset): Take the model's line keys, BLF and video as the device's.
             firmware_version (None | str | Unset):
             sip_uri (None | str | Unset):
             max_lines (int | None | Unset):
@@ -66,6 +71,8 @@ class UpdateDeviceRequest:
     mac_address: None | str | Unset = UNSET
     model: None | str | Unset = UNSET
     vendor: None | str | Unset = UNSET
+    phone_model_id: None | str | Unset = UNSET
+    use_model_defaults: bool | Unset = UNSET
     firmware_version: None | str | Unset = UNSET
     sip_uri: None | str | Unset = UNSET
     max_lines: int | None | Unset = UNSET
@@ -138,6 +145,14 @@ class UpdateDeviceRequest:
             vendor = UNSET
         else:
             vendor = self.vendor
+
+        phone_model_id: None | str | Unset
+        if isinstance(self.phone_model_id, Unset):
+            phone_model_id = UNSET
+        else:
+            phone_model_id = self.phone_model_id
+
+        use_model_defaults = self.use_model_defaults
 
         firmware_version: None | str | Unset
         if isinstance(self.firmware_version, Unset):
@@ -266,6 +281,10 @@ class UpdateDeviceRequest:
             field_dict["model"] = model
         if vendor is not UNSET:
             field_dict["vendor"] = vendor
+        if phone_model_id is not UNSET:
+            field_dict["phone_model_id"] = phone_model_id
+        if use_model_defaults is not UNSET:
+            field_dict["use_model_defaults"] = use_model_defaults
         if firmware_version is not UNSET:
             field_dict["firmware_version"] = firmware_version
         if sip_uri is not UNSET:
@@ -386,6 +405,18 @@ class UpdateDeviceRequest:
 
         vendor = _parse_vendor(d.pop("vendor", UNSET))
 
+
+        def _parse_phone_model_id(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        phone_model_id = _parse_phone_model_id(d.pop("phone_model_id", UNSET))
+
+
+        use_model_defaults = d.pop("use_model_defaults", UNSET)
 
         def _parse_firmware_version(data: object) -> None | str | Unset:
             if data is None:
@@ -586,6 +617,8 @@ class UpdateDeviceRequest:
             mac_address=mac_address,
             model=model,
             vendor=vendor,
+            phone_model_id=phone_model_id,
+            use_model_defaults=use_model_defaults,
             firmware_version=firmware_version,
             sip_uri=sip_uri,
             max_lines=max_lines,

@@ -28,7 +28,8 @@ class PageDeviceFetchResponseDataItem:
         Attributes:
             file (str):
             at (datetime.datetime):
-            outcome (str): `served`, `unauthorized`, `not_served` (disabled, or no template)…
+            outcome (str): `served`, `unauthorized`, `not_served` (disabled, or it failed to
+                render), `no_template` (no template applies to it)…
             address (None | str | Unset):
             user_agent (None | str | Unset):
      """

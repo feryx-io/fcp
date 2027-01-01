@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
 import {
-  Archive, LayoutDashboard, Users, UsersRound, Phone, MonitorSmartphone, Link2, Building2, MapPin, Settings, LogOut, Moon, Sun, Monitor, Menu, ChevronLeft, PhoneCall, FileText, Headphones, Voicemail, Radio, RadioTower, Activity, Server, Shield, Workflow, Globe, Key, ScrollText, Scale, Search, X, FileAudio, Video, Disc, Siren, Coins, Cable, CalendarClock, ShieldCheck, BedDouble, Webhook, KeyRound, Palette, HeartPulse, CircleParking, Mic, FileSearch, Hash, HardDrive, ShieldAlert, Mail, Cloud, Lock, SlidersHorizontal, BellRing,
+  Archive, LayoutDashboard, Users, UsersRound, Phone, MonitorSmartphone, Smartphone, Link2, Building2, MapPin, Settings, LogOut, Moon, Sun, Monitor, Menu, ChevronLeft, PhoneCall, FileText, Headphones, Voicemail, Radio, RadioTower, Activity, Server, Shield, Workflow, Globe, Key, ScrollText, Scale, Search, X, FileAudio, Video, Disc, Siren, Coins, Cable, CalendarClock, ShieldCheck, BedDouble, Webhook, KeyRound, Palette, HeartPulse, CircleParking, Mic, FileSearch, Hash, HardDrive, ShieldAlert, Mail, Cloud, Lock, SlidersHorizontal, BellRing,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -42,6 +42,7 @@ const navItems: NavItem[] = [
   { label: 'Groups', href: '/admin/groups', icon: UsersRound, section: 'Management', reads: 'GET /groups' },
   { label: 'Extensions', href: '/admin/extensions', icon: Phone, section: 'Management', reads: 'GET /extensions' },
   { label: 'Devices', href: '/admin/devices', icon: MonitorSmartphone, section: 'Management', reads: 'GET /devices' },
+  { label: 'Phone models', href: '/admin/phone-models', icon: Smartphone, section: 'Management', reads: 'GET /phone-models' },
   { label: 'Phone templates', href: '/admin/templates', icon: FileText, section: 'Management', reads: 'GET /config-templates' },
   { label: 'Firmware', href: '/admin/firmware', icon: Disc, section: 'Management', reads: 'GET /firmware' },
   { label: 'Branding', href: '/admin/branding', icon: Palette, section: 'Management', reads: 'GET /branding' },

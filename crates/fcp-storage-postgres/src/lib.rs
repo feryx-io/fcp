@@ -54,6 +54,7 @@ pub mod login_session;
 mod offboarding;
 mod parking;
 mod pbx_groups;
+mod phone_model;
 mod pin_locks;
 mod presence_status;
 pub mod primary_health;
@@ -4629,7 +4630,7 @@ macro_rules! device_columns {
          max_lines, supports_video, supports_blf, codec_support,
          location, location_id, e911_override_json, e911_trust_location, provisioning_url,
          config_template_id, provisioning_token_hash, enabled, created_at, updated_at,
-         vendor, line_keys_json, push_provider, lines_json"
+         vendor, line_keys_json, push_provider, lines_json, phone_model_id"
     };
 }
 
@@ -4741,9 +4742,10 @@ impl DeviceStore for PostgresStorage {
                 sip_uri, registration_state, last_registration, last_ip_address, user_agent,
                 max_lines, supports_video, supports_blf, codec_support,
                 location, location_id, e911_override_json, e911_trust_location, provisioning_url, config_template_id, provisioning_token_hash, enabled,
-                created_at, updated_at, vendor, line_keys_json, push_provider, lines_json
+                created_at, updated_at, vendor, line_keys_json, push_provider, lines_json,
+                phone_model_id
              )
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36)
              ON CONFLICT(id) DO UPDATE SET
                  name = EXCLUDED.name,
                  mac_address = EXCLUDED.mac_address,
@@ -4775,7 +4777,8 @@ impl DeviceStore for PostgresStorage {
                  vendor = EXCLUDED.vendor,
                  line_keys_json = EXCLUDED.line_keys_json,
                  push_provider = EXCLUDED.push_provider,
-                 lines_json = EXCLUDED.lines_json",
+                 lines_json = EXCLUDED.lines_json,
+                 phone_model_id = EXCLUDED.phone_model_id",
         )
         .bind(&id)
         .bind(&device.name)
@@ -4812,6 +4815,7 @@ impl DeviceStore for PostgresStorage {
         .bind(&line_keys_json)
         .bind(&device.push_provider)
         .bind(&lines_json)
+        .bind(&device.phone_model_id)
         .execute(self.writes())
         .await
         .map_err(map_device_write_error)?;
@@ -5630,6 +5634,7 @@ fn row_to_device(row: sqlx::postgres::PgRow) -> Result<Device> {
         vendor: row
             .get::<Option<String>, _>("vendor")
             .and_then(|v| v.parse().ok()),
+        phone_model_id: row.get("phone_model_id"),
         firmware_version: row.get("firmware_version"),
         tenant_id,
         owner_user_id,

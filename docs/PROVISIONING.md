@@ -86,8 +86,9 @@ service hands a phone (§10). `PATCH /devices/{id}` with
 
 Each fetch is kept on the device it named, the newest 500 per tenant:
 the file, when, the address, the User-Agent and the outcome (`served`,
-`unauthorized`, `network_refused`, `not_served`: disabled, no template,
-or the template failed, which is also logged with the error). `GET
+`unauthorized`, `network_refused`, `no_template`: no template applies to
+the device, or `not_served`: disabled, or the template failed, which is
+also logged with the error). `GET
 /api/v1/devices/{id}/fetches`, or *Provisioning fetches* on a device's
 menu, shows them; a phone that cannot get its file can be told why.
 
@@ -99,15 +100,25 @@ started from a vendor's starter or written from scratch.
 
 ### Which template a phone gets
 
-The one its device names (`config_template_id`). A device that names none
-gets one picked by its **vendor** and **model**:
+The one its device names (`config_template_id`). Else, for a device that
+is a **phone model** from the catalog (`phone_model_id`, §5.1), the
+model's template, the tenant's override first. Else one picked by its
+**vendor** and **model**:
 
 1. one of its vendor's templates whose `model_pattern` matches its model,
    the pattern that fixes the most characters first (`T54W` before `T5*`
    before `T*`);
 2. else one of its vendor's with no pattern;
 3. else a `generic` template with no pattern;
-4. else none, and the phone is answered 404 (`not_served`).
+4. else none, and the phone is answered 404 (`no_template` in the fetch
+   log). The device's page says so too: its `template` is `null`, and the
+   Devices list marks it **no template**.
+
+For a device that is a catalog model, the pattern is matched against the
+model's name and each of its aliases, not the text the device was given:
+a VVX 250 entered as `Poly VVX 250` is the catalog's `VVX 250` and gets
+the `VVX*` starter. A device's response names its template and how it was
+chosen (`template.source`: `device`, `model` or `automatic`).
 
 A tie goes to the name that sorts first. A pattern is a glob: `*` is any
 run of characters, `?` any one; case and the separators ` `, `-`, `_` do
@@ -120,6 +131,43 @@ asks for `SEP<MAC>.cnf.xml`, only a Grandstream for `cfg<mac>`), the
 User-Agent (`Yealink SIP-T54W 96.86.0.70 …`), and, for the vendor, the
 MAC's first three bytes. A device made with a MAC whose prefix is a
 vendor's gets that vendor.
+
+### 5.1 Phone models
+
+A device's model is picked from a catalog (`docs/PHONE_MODELS.md`): the
+platform's models, offered to every tenant, and the tenant's own. Each
+model has a vendor, a name, aliases (other spellings: a User-Agent's
+`VVX_250`, a marketing `Poly VVX 250`), its line keys, BLF, video and
+sidecar, and optionally a template.
+
+- `GET /api/v1/phone-models` (`device_read`) is the catalog the tenant
+  sees: the platform's models with the tenant's overrides laid on, then
+  its own. `POST`, `PUT` and `DELETE /api/v1/phone-models/{id}`
+  (`device_update`) manage the tenant's own. A platform model is
+  overridden, not edited: `PUT /api/v1/phone-models/{id}/override` gives
+  it one of the tenant's templates or hides it (`hidden`), and `DELETE`
+  on the same path restores the platform's.
+- `/api/v1/system/phone-models` is the platform's catalog, a platform
+  administrator's alone. A change reaches every tenant at once. A platform
+  model names no template until templates can be the platform's
+  (phase M2).
+- Within a vendor, one spelling names one model: a name or alias that
+  folds (case, spaces, `-`, `_`) to another model's is refused with 409,
+  a tenant's against the platform's and its own, the platform's against
+  every tenant's.
+- A model a device is cannot be deleted (409); mark it `discontinued`,
+  and it is still matched but not offered for new devices.
+
+A device gives `phone_model_id` (Devices › Add/Edit: Vendor, then Model).
+On a new device the model fills `vendor` and `model` when they are unset,
+and its line keys, BLF and video are the device's unless given. A device
+made or edited with a `model` the catalog answers to (by name or alias,
+for its vendor, or, without one, of the one vendor whose model it is) is
+given that entry. An edit never changes what a device can do unless it
+asks (`use_model_defaults`), and `phone_model_id: null` (the form's
+**Other…**) keeps the model as text. The platform's catalog is seeded with
+the models the starters are written for (migration 212), and existing
+devices were given the entry their model named.
 
 ### The language
 

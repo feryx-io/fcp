@@ -8319,6 +8319,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/phone-models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /api/v1/phone-models — the catalog the tenant sees (§3.2): the
+         *     platform's models with its overrides laid on, then its own. Hidden and
+         *     discontinued models are listed, marked.
+         */
+        get: operations["phone_models_list_catalog"];
+        put?: never;
+        /** POST /api/v1/phone-models — a model of the tenant's own. */
+        post: operations["phone_models_create_model"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/phone-models/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/phone-models/:id — one entry of the tenant's catalog. */
+        get: operations["phone_models_get_entry"];
+        /** PUT /api/v1/phone-models/:id — replace one of the tenant's own models. */
+        put: operations["phone_models_update_model"];
+        post?: never;
+        /**
+         * DELETE /api/v1/phone-models/:id — one of the tenant's own models,
+         *     while no device is it.
+         */
+        delete: operations["phone_models_delete_model"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/phone-models/{id}/override": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * PUT /api/v1/phone-models/:id/override — the tenant's template for a
+         *     platform model, or the model hidden from it.
+         */
+        put: operations["phone_models_put_override"];
+        post?: never;
+        /**
+         * DELETE /api/v1/phone-models/:id/override — the platform model as the
+         *     platform has it again.
+         */
+        delete: operations["phone_models_delete_override"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/phone-models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/system/phone-models — the platform's models. */
+        get: operations["phone_models_list_platform"];
+        put?: never;
+        /** POST /api/v1/system/phone-models — a model offered to every tenant. */
+        post: operations["phone_models_create_platform"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/phone-models/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/system/phone-models/:id — one platform model. */
+        get: operations["phone_models_get_platform"];
+        /**
+         * PUT /api/v1/system/phone-models/:id — replace a platform model; every
+         *     tenant sees the change at once.
+         */
+        put: operations["phone_models_update_platform"];
+        post?: never;
+        /**
+         * DELETE /api/v1/system/phone-models/:id — a platform model no device of
+         *     any tenant is, with every tenant's override of it. Marking it
+         *     discontinued keeps it for the phones that are it.
+         */
+        delete: operations["phone_models_delete_platform"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/parking/lots": {
         parameters: {
             query?: never;
@@ -11328,6 +11440,13 @@ export interface components {
              *     the MAC where its prefix is a vendor's.
              */
             vendor?: string | null;
+            /**
+             * @description The catalog entry it is (`GET /phone-models`). Its vendor and name
+             *     fill `vendor` and `model` when they are unset, and its line keys,
+             *     BLF and video are the device's unless given. Unset, a `model` the
+             *     catalog answers to names its entry.
+             */
+            phone_model_id?: string | null;
             sip_uri?: string | null;
             /** Format: int32 */
             max_lines?: number | null;
@@ -12041,7 +12160,10 @@ export interface components {
             at: string;
             address?: string | null;
             user_agent?: string | null;
-            /** @description `served`, `unauthorized`, `not_served` (disabled, or no template)… */
+            /**
+             * @description `served`, `unauthorized`, `not_served` (disabled, or it failed to
+             *     render), `no_template` (no template applies to it)…
+             */
             outcome: string;
         };
         /**
@@ -12083,6 +12205,13 @@ export interface components {
              *     with the model, it picks the template when the device names none.
              */
             vendor?: string | null;
+            /**
+             * @description The catalog entry the device is (`docs/PHONE_MODELS.md` §3.3), and
+             *     its name. Unset, `model` is text no entry answers to.
+             */
+            phone_model_id?: string | null;
+            phone_model?: string | null;
+            template?: components["schemas"]["DeviceTemplate"] | null;
             firmware_version?: string | null;
             /**
              * @description The version its tenant's firmware target points it at
@@ -12141,6 +12270,12 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /** @description The template a device gets (`docs/PHONE_MODELS.md` §3.3). */
+        DeviceTemplate: {
+            id: string;
+            name: string;
+            source: components["schemas"]["TemplateSource"];
         };
         DeviceValidationResponse: {
             validation: components["schemas"]["ValidationResponse"];
@@ -14695,7 +14830,10 @@ export interface components {
                 at: string;
                 address?: string | null;
                 user_agent?: string | null;
-                /** @description `served`, `unauthorized`, `not_served` (disabled, or no template)… */
+                /**
+                 * @description `served`, `unauthorized`, `not_served` (disabled, or it failed to
+                 *     render), `no_template` (no template applies to it)…
+                 */
                 outcome: string;
             }[];
             /** @description The cursor for the next page; null on the last. */
@@ -14719,6 +14857,13 @@ export interface components {
                  *     with the model, it picks the template when the device names none.
                  */
                 vendor?: string | null;
+                /**
+                 * @description The catalog entry the device is (`docs/PHONE_MODELS.md` §3.3), and
+                 *     its name. Unset, `model` is text no entry answers to.
+                 */
+                phone_model_id?: string | null;
+                phone_model?: string | null;
+                template?: components["schemas"]["DeviceTemplate"] | null;
                 firmware_version?: string | null;
                 /**
                  * @description The version its tenant's firmware target points it at
@@ -16082,6 +16227,53 @@ export interface components {
                 email?: string | null;
                 notes?: string | null;
                 ringtone?: string | null;
+                /** Format: date-time */
+                created_at: string;
+                /** Format: date-time */
+                updated_at: string;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
+        Page_PhoneModelView: {
+            data: {
+                id: string;
+                vendor: string;
+                name: string;
+                aliases: string[];
+                /**
+                 * Format: int32
+                 * @description Line keys on the phone: a new device's lines.
+                 */
+                line_keys: number;
+                blf: boolean;
+                video: boolean;
+                sidecar: boolean;
+                /**
+                 * @description The template a device of the model gets when it names none; unset,
+                 *     one is picked by vendor and pattern against the model's names.
+                 */
+                template_id?: string | null;
+                /** @description Still matched, not offered for new devices. */
+                discontinued: boolean;
+                /** @description The platform's, offered to every tenant. */
+                platform: boolean;
+                /** @description Not offered to this tenant (its override hides it). */
+                hidden: boolean;
+                /** @description The tenant's override of the platform model, when it has one. */
+                override_id?: string | null;
+                /**
+                 * Format: int64
+                 * @description How many of the tenant's devices are it (the platform's view:
+                 *     every tenant's).
+                 */
+                devices: number;
                 /** Format: date-time */
                 created_at: string;
                 /** Format: date-time */
@@ -18227,6 +18419,76 @@ export interface components {
             email?: string | null;
             notes?: string | null;
             ringtone?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @description A tenant's override of a platform model. */
+        PhoneModelOverrideRequest: {
+            /** @description One of the tenant's templates, for its devices of the model. */
+            template_id?: string | null;
+            /** @description Not offered to the tenant. A device that is it keeps it. */
+            hidden?: boolean;
+        };
+        /** @description A model as it is written; a `PUT` replaces it whole. */
+        PhoneModelRequest: {
+            /** @description `yealink`, `polycom`, `grandstream`, `cisco`, `fanvil` or `snom`. */
+            vendor: string;
+            name: string;
+            /** @description Other spellings that name it: a User-Agent's, a marketing name. */
+            aliases?: string[];
+            /**
+             * Format: int32
+             * @description One when unset.
+             */
+            line_keys?: number | null;
+            blf?: boolean;
+            video?: boolean;
+            sidecar?: boolean;
+            /**
+             * @description One of the tenant's templates. A platform model names none until
+             *     templates can be the platform's (`docs/PHONE_MODELS.md` M2).
+             */
+            template_id?: string | null;
+            discontinued?: boolean;
+        };
+        /**
+         * @description One model as the API shows it: a platform model as a tenant sees it
+         *     (its override laid on), a tenant's own, or a platform row.
+         */
+        PhoneModelView: {
+            id: string;
+            vendor: string;
+            name: string;
+            aliases: string[];
+            /**
+             * Format: int32
+             * @description Line keys on the phone: a new device's lines.
+             */
+            line_keys: number;
+            blf: boolean;
+            video: boolean;
+            sidecar: boolean;
+            /**
+             * @description The template a device of the model gets when it names none; unset,
+             *     one is picked by vendor and pattern against the model's names.
+             */
+            template_id?: string | null;
+            /** @description Still matched, not offered for new devices. */
+            discontinued: boolean;
+            /** @description The platform's, offered to every tenant. */
+            platform: boolean;
+            /** @description Not offered to this tenant (its override hides it). */
+            hidden: boolean;
+            /** @description The tenant's override of the platform model, when it has one. */
+            override_id?: string | null;
+            /**
+             * Format: int64
+             * @description How many of the tenant's devices are it (the platform's view:
+             *     every tenant's).
+             */
+            devices: number;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -21882,6 +22144,11 @@ export interface components {
              */
             sent: number;
         };
+        /**
+         * @description How a device came by its template (§3.3).
+         * @enum {string}
+         */
+        TemplateSource: "device" | "model" | "automatic";
         /** @description What a tenant sees of the platform's backups. */
         TenantBackups: {
             /** @description When the platform backs up each day, `HH:MM` UTC. */
@@ -22467,6 +22734,15 @@ export interface components {
             model?: string | null;
             /** @description The phone's vendor; an empty string clears it. */
             vendor?: string | null;
+            /**
+             * @description The catalog entry it is; `null` or an empty string makes its model
+             *     free text ("Other…"). Unset while `model` or `vendor` changes, the
+             *     entry the new text answers to. Its capabilities stay the device's
+             *     own unless `use_model_defaults`.
+             */
+            phone_model_id?: string | null;
+            /** @description Take the model's line keys, BLF and video as the device's. */
+            use_model_defaults?: boolean;
             firmware_version?: string | null;
             sip_uri?: string | null;
             /** Format: int32 */
@@ -43727,6 +44003,396 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    phone_models_list_catalog: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+                /** @description Only this vendor's. */
+                vendor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_PhoneModelView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    phone_models_create_model: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PhoneModelRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneModelView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    phone_models_get_entry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneModelView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    phone_models_update_model: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PhoneModelRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneModelView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    phone_models_delete_model: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    phone_models_put_override: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PhoneModelOverrideRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneModelView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    phone_models_delete_override: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneModelView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    phone_models_list_platform: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+                /** @description Only this vendor's. */
+                vendor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_PhoneModelView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    phone_models_create_platform: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PhoneModelRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneModelView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    phone_models_get_platform: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneModelView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    phone_models_update_platform: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PhoneModelRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneModelView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    phone_models_delete_platform: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
             204: {
                 headers: {
                     [name: string]: unknown;

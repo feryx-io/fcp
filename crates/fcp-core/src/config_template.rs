@@ -93,10 +93,7 @@ pub struct ConfigTemplate {
 /// `_` ignored (`VVX_450`, `VVX 450` and `vvx450` are one model).
 pub fn model_matches(pattern: &str, model: &str) -> bool {
     fn fold(s: &str) -> Vec<char> {
-        s.chars()
-            .filter(|c| !matches!(c, ' ' | '-' | '_'))
-            .flat_map(char::to_lowercase)
-            .collect()
+        fold_model(s).chars().collect()
     }
     let (p, m) = (fold(pattern), fold(model));
     // Iterative glob with one backtrack point.
@@ -120,6 +117,15 @@ pub fn model_matches(pattern: &str, model: &str) -> bool {
     p[pi..].iter().all(|c| *c == '*')
 }
 
+/// A model's spelling as it is compared: lower case, without spaces,
+/// `-` or `_` (`VVX_450`, `VVX 450` and `vvx450` fold alike).
+pub fn fold_model(s: &str) -> String {
+    s.chars()
+        .filter(|c| !matches!(c, ' ' | '-' | '_') && !c.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 /// How closely a pattern names a model: the characters it fixes.
 fn specificity(pattern: &str) -> usize {
     pattern
@@ -137,6 +143,17 @@ pub fn pick_template<'a>(
     vendor: Option<PhoneVendor>,
     model: Option<&str>,
 ) -> Option<&'a ConfigTemplate> {
+    pick_template_by_names(templates, vendor, model.as_slice())
+}
+
+/// [`pick_template`] for a model known by several names (a catalog
+/// model's name and aliases, `docs/PHONE_MODELS.md` §3.3): a pattern
+/// matching any of them counts, as specifically as the best one does.
+pub fn pick_template_by_names<'a>(
+    templates: &'a [ConfigTemplate],
+    vendor: Option<PhoneVendor>,
+    names: &[&str],
+) -> Option<&'a ConfigTemplate> {
     let score = |t: &ConfigTemplate| -> Option<(u8, usize)> {
         let pattern = t
             .model_pattern
@@ -144,9 +161,10 @@ pub fn pick_template<'a>(
             .map(str::trim)
             .filter(|p| !p.is_empty());
         match (Some(t.vendor) == vendor, pattern) {
-            (true, Some(p)) => model
-                .filter(|m| model_matches(p, m))
-                .map(|_| (2, specificity(p))),
+            (true, Some(p)) => names
+                .iter()
+                .any(|m| model_matches(p, m))
+                .then(|| (2, specificity(p))),
             (true, None) => Some((1, 0)),
             (false, None) if t.vendor == PhoneVendor::Generic => Some((0, 0)),
             _ => None,

@@ -68,13 +68,17 @@ export type CreateDeviceRequest = S['CreateDeviceRequest']
  * are cleared. A new `sip_username` needs `sip_password` too.
  */
 export interface UpdateDeviceRequest
-  extends Partial<Omit<CreateDeviceRequest, 'e911_override' | 'e911_trust_location' | 'owner_user_id' | 'sip_username'>> {
+  extends Partial<Omit<CreateDeviceRequest, 'e911_override' | 'e911_trust_location' | 'owner_user_id' | 'sip_username' | 'phone_model_id'>> {
   enabled?: boolean
   firmware_version?: string
   e911_override?: E911AddressInput | null
   e911_trust_location?: boolean | null
   owner_user_id?: string | null
   sip_username?: string | null
+  /** `null` makes the model free text ("Other…"). */
+  phone_model_id?: string | null
+  /** Take the model's line keys, BLF and video as the device's. */
+  use_model_defaults?: boolean
 }
 
 /** A hoteling guest on a host phone (docs/ENTERPRISE_CALLING.md §3.8) */
@@ -781,6 +785,12 @@ export type DeviceLine = S['DeviceLine']
 export type RenderedConfig = S['RenderedConfigResponse']
 export type RenderDeviceRequest = S['RenderDeviceRequest']
 export type ConfigTemplate = S['ConfigTemplateResponse']
+/** A phone model in a tenant's catalog or the platform's (docs/PHONE_MODELS.md). */
+export type PhoneModel = S['PhoneModelView']
+export type PhoneModelRequest = S['PhoneModelRequest']
+export type PhoneModelOverrideRequest = S['PhoneModelOverrideRequest']
+/** The template a device gets, and how (docs/PHONE_MODELS.md §3.3). */
+export type DeviceTemplate = S['DeviceTemplate']
 export type CreateConfigTemplateRequest = S['CreateConfigTemplateRequest']
 export type UpdateConfigTemplateRequest = S['UpdateConfigTemplateRequest']
 export type LibraryTemplate = S['LibraryTemplateResponse']
