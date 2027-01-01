@@ -90,6 +90,11 @@ pub const SYNC_TABLES: &[&str] = &[
     // secrets sealed again with the site's key; each link keeps its own
     // site's.
     "snmp_destinations",
+    // Phone models (docs/PHONE_MODELS.md §6): the platform's, journaled
+    // under every tenant with a site, and the tenant's own and overrides.
+    // The platform's templates reach sites under `config_templates` the
+    // same way.
+    "phone_models",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

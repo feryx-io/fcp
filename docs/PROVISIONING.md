@@ -267,10 +267,10 @@ starter into the tenant, as **Copy to edit** does:
 | `fanvil-starter` | any | lines with the domain and DSS keys (check them against the model's guide) |
 | `snom-starter` | `D*` | identities in the domain through the outbound proxy, the shared line, NTP, `setting_server`, function keys |
 
-They are starters: copy one, then edit it for the deployment. Until the
-platform's templates reach sites (`docs/PHONE_MODELS.md` phase M4), a site
-has the tenant's own templates and copies alone, a copy there as the
-site's own.
+They are starters: copy one, then edit it for the deployment. A site has
+the platform's templates and the tenant's own and copies as the cloud
+keeps them, and its admin changes none of them (`docs/PHONE_MODELS.md`
+§6).
 
 ### `[api.provisioning]`
 

@@ -1,6 +1,6 @@
 # Phone models: a catalog for the platform and each tenant
 
-Designed 2026-12-31. Status: agreed 2027-01-01 on every recommendation (§9); M1 done (v0.25.920), M2 done (v0.25.921), M3 done (v0.25.922).
+Designed 2026-12-31. Status: agreed 2027-01-01 on every recommendation (§9); M1 done (v0.25.920), M2 done (v0.25.921), M3 done (v0.25.922), M4 done (v0.25.923): complete.
 
 ## 1. What happened
 
@@ -146,6 +146,10 @@ Platform models and platform templates are synced to every site; a
 tenant's are synced to its sites, through the journal as templates are
 today. A site's admin refuses writes to both (`managed_by`).
 
+A platform row has no tenant, and the journal is read by tenant, so its
+trigger writes one entry for each tenant that has a site. A tenant whose
+first site enrolls later gets the platform's rows in the snapshot.
+
 ## 7. Moving existing data
 
 One migration, run once:
@@ -205,6 +209,16 @@ One migration, run once:
   devices whose model the catalog lacks.
 - **M4**: sites. Both tables journaled and synced, and refused at a
   site's admin.
+  Done in v0.25.923: `phone_models` in the sync tables, and both tables'
+  trigger `fcp_sync_journal_platform` (migration 214) journaling a
+  platform row under every tenant with a site and a tenant's under the
+  tenant; the snapshot carrying the platform's templates and models before
+  the tenant's, the feed a platform row to any tenant, a copy with its
+  `overrides`; the link putting and deleting models; `phone-models`,
+  `system/phone-models` and `system/config-templates` refused at a site's
+  admin. The platform's starters and seeded models have the same ids
+  everywhere, so the cloud's replace a site's own seed. A site enrolled
+  after a platform change takes it in its snapshot.
 
 ## 9. Questions
 
