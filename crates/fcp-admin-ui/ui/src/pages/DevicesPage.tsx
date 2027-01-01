@@ -78,11 +78,20 @@ function textToLines(text: string): DeviceLine[] {
     })
 }
 
+/** Twelve hex digits, with `:`, `-` or `.` between them or none, as the API
+ * takes them. */
+function isMacAddress(value: string): boolean {
+  return /^[0-9a-f]{12}$/i.test(value.trim().replace(/[:.-]/g, ''))
+}
+
 const createSchema = z.object({
   name: z.string().min(1, 'Name is required'),
   device_type: z.string().min(1, 'Device type is required'),
   sip_uri: z.string().optional(),
-  mac_address: z.string().optional(),
+  mac_address: z
+    .string()
+    .optional()
+    .refine((v) => !v?.trim() || isMacAddress(v), 'Twelve hex digits, such as 48:25:67:b0:a9:1f'),
   model: z.string().optional(),
   vendor: z.string().optional(),
   location: z.string().optional(),
@@ -93,7 +102,10 @@ const createSchema = z.object({
 const editSchema = z.object({
   name: z.string().min(1, 'Name is required'),
   sip_uri: z.string().optional(),
-  mac_address: z.string().optional(),
+  mac_address: z
+    .string()
+    .optional()
+    .refine((v) => !v?.trim() || isMacAddress(v), 'Twelve hex digits, such as 48:25:67:b0:a9:1f'),
   model: z.string().optional(),
   vendor: z.string().optional(),
   // One per line: `blf, 202, Bob` (docs/PROVISIONING.md §5).
@@ -747,6 +759,7 @@ export function DevicesPage() {
               <div className="space-y-2">
                 <Label htmlFor="c-mac_address">MAC Address</Label>
                 <Input id="c-mac_address" placeholder="AA:BB:CC:DD:EE:FF" {...createForm.register('mac_address')} />
+                {createForm.formState.errors.mac_address && <p className="text-sm text-destructive">{createForm.formState.errors.mac_address.message}</p>}
               </div>
               <div className="space-y-2">
                 <Label htmlFor="c-model">Model</Label>
@@ -814,7 +827,8 @@ export function DevicesPage() {
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label htmlFor="e-mac_address">MAC Address</Label>
-                <Input id="e-mac_address" {...editForm.register('mac_address')} />
+                <Input id="e-mac_address" placeholder="AA:BB:CC:DD:EE:FF" {...editForm.register('mac_address')} />
+                {editForm.formState.errors.mac_address && <p className="text-sm text-destructive">{editForm.formState.errors.mac_address.message}</p>}
               </div>
               <div className="space-y-2">
                 <Label htmlFor="e-model">Model</Label>
@@ -1115,7 +1129,7 @@ export function DevicesPage() {
               </Button>
             </div>
             <p className="text-xs text-muted-foreground">
-              Store this with your phone deployment secrets. Rotating here will lock out any phone still using the previous token.
+              This is the phone&apos;s own password for provisioning (HTTP Basic), not part of the provisioning URL: the URL is the one at the top of this page. A phone needs it only when the tenant requires device credentials. Rotating here will lock out any phone still using the previous token.
             </p>
           </div>
           <div className="flex justify-end">

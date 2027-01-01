@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { configTemplates, devices, provisioning, users } from '@/api/endpoints'
+import { copyText } from '@/lib/clipboard'
 import type { Device, PendingDevice, RedirectionAccount } from '@/types'
 import { useCan } from '@/stores/access'
 
@@ -16,7 +17,7 @@ import { useCan } from '@/stores/access'
  * replaced — which stops the old one working. */
 export function ProvisioningUrlCard() {
   const queryClient = useQueryClient()
-  const [copied, setCopied] = useState(false)
+  const [copied, setCopied] = useState<'copied' | 'failed' | null>(null)
   // The URL carries the tenant's key: shown only to someone who may read
   // it (device update), and not asked for otherwise.
   const may = useCan()('GET /provisioning/key')
@@ -39,12 +40,15 @@ export function ProvisioningUrlCard() {
           {isLoading ? (
             <p className="text-sm text-muted-foreground">Loading…</p>
           ) : shown ? (
-            <p className="break-all font-mono text-sm">{shown}</p>
+            <p className="select-all break-all font-mono text-sm">{shown}</p>
           ) : (
             <p className="text-sm text-muted-foreground">
               None yet. Phones fetch their files under it, as their vendor names them (e.g.{' '}
               <span className="font-mono">&lt;mac&gt;.cfg</span>); HTTPS only.
             </p>
+          )}
+          {copied === 'failed' && (
+            <p className="text-sm text-destructive">The browser would not copy it: select the URL above and copy it by hand.</p>
           )}
         </div>
         <div className="flex gap-2">
@@ -52,13 +56,12 @@ export function ProvisioningUrlCard() {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => {
-                navigator.clipboard?.writeText(shown)
-                setCopied(true)
-                setTimeout(() => setCopied(false), 1500)
+              onClick={async () => {
+                setCopied((await copyText(shown)) ? 'copied' : 'failed')
+                setTimeout(() => setCopied(null), 3000)
               }}
             >
-              <Copy className="mr-2 h-4 w-4" /> {copied ? 'Copied' : 'Copy'}
+              <Copy className="mr-2 h-4 w-4" /> {copied === 'copied' ? 'Copied' : 'Copy'}
             </Button>
           )}
           <Button
