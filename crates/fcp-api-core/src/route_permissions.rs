@@ -683,6 +683,7 @@ pub const ROUTES: &[(&str, &str, Gate)] = &[
     (GET, "/config-templates/library", Needs(DeviceRead)),
     (POST, "/config-templates/preview", Needs(DeviceRead)),
     (POST, "/config-templates/:id/resync", Needs(DeviceUpdate)),
+    (POST, "/config-templates/:id/copy", Needs(DeviceCreate)),
     (
         POST,
         "/config-templates/library/:vendor",
@@ -800,6 +801,15 @@ pub const ROUTES: &[(&str, &str, Gate)] = &[
     (GET, "/system/phone-models/:id", Needs(SystemConfig)),
     (PUT, "/system/phone-models/:id", Needs(SystemConfig)),
     (DELETE, "/system/phone-models/:id", Needs(SystemConfig)),
+    (GET, "/system/config-templates", Needs(SystemConfig)),
+    (POST, "/system/config-templates", Needs(SystemConfig)),
+    (PATCH, "/system/config-templates/:id", Needs(SystemConfig)),
+    (DELETE, "/system/config-templates/:id", Needs(SystemConfig)),
+    (
+        POST,
+        "/system/config-templates/:id/reset",
+        Needs(SystemConfig),
+    ),
     (GET, "/system/email/relay", Needs(SystemConfig)),
     (PUT, "/system/email/relay", Needs(SystemConfig)),
     (DELETE, "/system/email/relay", Needs(SystemConfig)),

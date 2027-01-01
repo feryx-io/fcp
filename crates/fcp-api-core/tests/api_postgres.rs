@@ -20261,8 +20261,26 @@ async fn a_device_named_by_the_catalog_gets_its_template_and_defaults() {
     assert_eq!(created.json["model"], "Poly VVX 250");
     assert_eq!(created.json["max_lines"], 4);
     assert_eq!(created.json["supports_blf"], true);
-    // No Polycom template yet: none applies, and the fetch log says so.
-    assert_eq!(created.json["template"], Value::Null);
+    // The platform's Polycom starter (docs/PHONE_MODELS.md §3.4): its `VVX*`
+    // pattern matches the model's name where the text alone matched nothing.
+    assert_eq!(
+        created.json["template"]["name"], "polycom-starter",
+        "{}",
+        created.text
+    );
+    assert_eq!(created.json["template"]["source"], "automatic");
+    let served = app.provision("0004f2aabb01-fcp.cfg", Some(&token)).await;
+    assert_eq!(served.status, StatusCode::OK, "{}", served.text);
+
+    // "Other…": the entry let go, the text kept, and no template applies to
+    // the text; the fetch log says so.
+    let other = app
+        .patch_device(&id, json!({"phone_model_id": null, "max_lines": 2}))
+        .await;
+    assert_eq!(other.status, StatusCode::OK, "{}", other.text);
+    assert_eq!(other.json["phone_model_id"], Value::Null);
+    assert_eq!(other.json["model"], "Poly VVX 250");
+    assert_eq!(other.json["template"], Value::Null);
     let fetched = app.provision("0004f2aabb01-fcp.cfg", Some(&token)).await;
     assert_eq!(fetched.status, StatusCode::NOT_FOUND);
     let fetches = app
@@ -20273,37 +20291,6 @@ async fn a_device_named_by_the_catalog_gets_its_template_and_defaults() {
         "{}",
         fetches.text
     );
-
-    // With the starter, its `VVX*` pattern matches the model's name where
-    // the text alone matched nothing.
-    let starter = app
-        .admin(
-            Method::POST,
-            "/api/v1/config-templates/library/polycom",
-            None,
-        )
-        .await;
-    assert_eq!(starter.status, StatusCode::CREATED, "{}", starter.text);
-    let got = app
-        .admin(Method::GET, &format!("/api/v1/devices/{id}"), None)
-        .await;
-    assert_eq!(
-        got.json["template"]["name"], starter.json["name"],
-        "{}",
-        got.text
-    );
-    assert_eq!(got.json["template"]["source"], "automatic");
-    let served = app.provision("0004f2aabb01-fcp.cfg", Some(&token)).await;
-    assert_eq!(served.status, StatusCode::OK, "{}", served.text);
-
-    // "Other…": the entry let go, the text kept, and no template again.
-    let other = app
-        .patch_device(&id, json!({"phone_model_id": null, "max_lines": 2}))
-        .await;
-    assert_eq!(other.status, StatusCode::OK, "{}", other.text);
-    assert_eq!(other.json["phone_model_id"], Value::Null);
-    assert_eq!(other.json["model"], "Poly VVX 250");
-    assert_eq!(other.json["template"], Value::Null);
 
     // Chosen again, the model's name is taken and the capabilities stay
     // the device's own until asked.
@@ -20346,6 +20333,332 @@ async fn a_device_named_by_the_catalog_gets_its_template_and_defaults() {
         )
         .await;
     assert_eq!(wrong.status, StatusCode::BAD_REQUEST, "{}", wrong.text);
+
+    app.finish().await;
+}
+
+/// The starters are the platform's templates, every tenant's without a
+/// copy; a tenant's copy stands in for one until it is deleted
+/// (`docs/PHONE_MODELS.md` §3.4, phase M2).
+#[tokio::test]
+async fn platform_templates_are_every_tenants_and_a_copy_overrides_them() {
+    let app = require_app!();
+    let owner = app.create_user("desk", Some("Sip-Secret-123")).await;
+
+    let listed = app
+        .admin(Method::GET, "/api/v1/config-templates", None)
+        .await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    let polycom = listed
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["builtin"] == "polycom")
+        .unwrap_or_else(|| panic!("the Polycom starter is offered: {}", listed.text))
+        .clone();
+    assert_eq!(polycom["platform"], true);
+    assert_eq!(polycom["tenant_id"], Value::Null);
+    let platform_id = polycom["id"].as_str().unwrap().to_string();
+    let got = app
+        .admin(
+            Method::GET,
+            &format!("/api/v1/config-templates/{platform_id}"),
+            None,
+        )
+        .await;
+    assert_eq!(got.status, StatusCode::OK, "{}", got.text);
+
+    // Read-only to a tenant.
+    let edit = app
+        .admin(
+            Method::PATCH,
+            &format!("/api/v1/config-templates/{platform_id}"),
+            Some(json!({"description": "mine"})),
+        )
+        .await;
+    assert_eq!(edit.status, StatusCode::FORBIDDEN, "{}", edit.text);
+    let gone = app
+        .admin(
+            Method::DELETE,
+            &format!("/api/v1/config-templates/{platform_id}"),
+            None,
+        )
+        .await;
+    assert_eq!(gone.status, StatusCode::FORBIDDEN, "{}", gone.text);
+
+    // A VVX gets it with no copy made.
+    let made = app
+        .admin(
+            Method::POST,
+            "/api/v1/devices",
+            Some(json!({
+                "name": "Lobby",
+                "device_type": "desk_phone",
+                "mac_address": "00:04:f2:aa:bb:02",
+                "model": "VVX 250",
+                "owner_user_id": owner,
+            })),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    let lobby = made.json["id"].as_str().unwrap().to_string();
+    assert_eq!(made.json["template"]["id"], platform_id.as_str());
+    // A second device names the platform's outright.
+    let named = app
+        .admin(
+            Method::POST,
+            "/api/v1/devices",
+            Some(json!({
+                "name": "Hall",
+                "device_type": "desk_phone",
+                "model": "VVX 450",
+                "config_template_id": platform_id,
+            })),
+        )
+        .await;
+    assert_eq!(named.status, StatusCode::CREATED, "{}", named.text);
+    let hall = named.json["id"].as_str().unwrap().to_string();
+    assert_eq!(named.json["template"]["source"], "device");
+
+    // The tenant's copy stands in for it, for the one picked and the one
+    // named alike.
+    let copy = app
+        .admin(
+            Method::POST,
+            &format!("/api/v1/config-templates/{platform_id}/copy"),
+            None,
+        )
+        .await;
+    assert_eq!(copy.status, StatusCode::CREATED, "{}", copy.text);
+    assert_eq!(copy.json["overrides"], platform_id.as_str());
+    assert_eq!(copy.json["platform"], false);
+    let copy_id = copy.json["id"].as_str().unwrap().to_string();
+    let again = app
+        .admin(
+            Method::POST,
+            &format!("/api/v1/config-templates/{platform_id}/copy"),
+            None,
+        )
+        .await;
+    assert_eq!(again.status, StatusCode::CONFLICT, "{}", again.text);
+    let listed = app
+        .admin(Method::GET, "/api/v1/config-templates", None)
+        .await;
+    assert!(
+        listed
+            .json
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["id"] != platform_id.as_str()),
+        "the copy hides the platform's"
+    );
+    for id in [&lobby, &hall] {
+        let d = app
+            .admin(Method::GET, &format!("/api/v1/devices/{id}"), None)
+            .await;
+        assert_eq!(d.json["template"]["id"], copy_id.as_str(), "{}", d.text);
+    }
+    let edited = app
+        .admin(
+            Method::PATCH,
+            &format!("/api/v1/config-templates/{copy_id}"),
+            Some(json!({"description": "ours"})),
+        )
+        .await;
+    assert_eq!(edited.status, StatusCode::OK, "{}", edited.text);
+
+    // Another tenant still has the platform's.
+    let theirs = app
+        .admin_in(app.tenant_b, Method::GET, "/api/v1/config-templates", None)
+        .await;
+    let theirs = theirs.json.as_array().unwrap();
+    assert!(theirs.iter().any(|t| t["id"] == platform_id.as_str()));
+    assert!(theirs.iter().all(|t| t["id"] != copy_id.as_str()));
+
+    // A device naming the copy goes back to the platform's when the copy
+    // is deleted: Restore.
+    let pointed = app
+        .patch_device(&hall, json!({"config_template_id": copy_id}))
+        .await;
+    assert_eq!(pointed.status, StatusCode::OK, "{}", pointed.text);
+    let restored = app
+        .admin(
+            Method::DELETE,
+            &format!("/api/v1/config-templates/{copy_id}"),
+            None,
+        )
+        .await;
+    assert_eq!(restored.status, StatusCode::NO_CONTENT, "{}", restored.text);
+    let d = app
+        .admin(Method::GET, &format!("/api/v1/devices/{hall}"), None)
+        .await;
+    assert_eq!(
+        d.json["config_template_id"],
+        platform_id.as_str(),
+        "{}",
+        d.text
+    );
+    assert_eq!(d.json["template"]["id"], platform_id.as_str());
+
+    // The library's starter is a copy of the platform's too.
+    let started = app
+        .admin(
+            Method::POST,
+            "/api/v1/config-templates/library/polycom",
+            None,
+        )
+        .await;
+    assert_eq!(started.status, StatusCode::CREATED, "{}", started.text);
+    assert_eq!(started.json["overrides"], platform_id.as_str());
+
+    app.finish().await;
+}
+
+/// The platform's templates are its administrator's: made, changed, reset
+/// and deleted there, and named by platform models.
+#[tokio::test]
+async fn the_platform_templates_are_the_platform_administrators() {
+    let app = require_app!();
+    app.create_user_with_role("ops", "tenant_admin").await;
+    let jwt = app.login("ops", PASSWORD).await.json["token"]
+        .as_str()
+        .expect("jwt")
+        .to_string();
+    let denied = app
+        .send_as(&jwt, Method::GET, "/api/v1/system/config-templates", None)
+        .await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN, "{}", denied.text);
+
+    let listed = app
+        .admin(Method::GET, "/api/v1/system/config-templates", None)
+        .await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    let starters = listed.json.as_array().unwrap();
+    assert_eq!(
+        starters.iter().filter(|t| !t["builtin"].is_null()).count(),
+        fcp_core::config_template::builtin_templates().len()
+    );
+    let yealink = starters.iter().find(|t| t["builtin"] == "yealink").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // A starter changed here, then put back to the release's.
+    let changed = app
+        .admin(
+            Method::PATCH,
+            &format!("/api/v1/system/config-templates/{yealink}"),
+            Some(json!({"template_body": "#!version:1.0.0.1\n# ours\n"})),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.text);
+    let kept = app
+        .admin(
+            Method::DELETE,
+            &format!("/api/v1/system/config-templates/{yealink}"),
+            None,
+        )
+        .await;
+    assert_eq!(kept.status, StatusCode::CONFLICT, "{}", kept.text);
+    let reset = app
+        .admin(
+            Method::POST,
+            &format!("/api/v1/system/config-templates/{yealink}/reset"),
+            None,
+        )
+        .await;
+    assert_eq!(reset.status, StatusCode::OK, "{}", reset.text);
+    assert!(reset.json["template_body"]
+        .as_str()
+        .unwrap()
+        .contains("FCP starter template"));
+
+    // A platform template of the platform's own, named by a platform model.
+    let made = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/config-templates",
+            Some(json!({
+                "name": "snom-lab",
+                "vendor": "snom",
+                "model_pattern": "D7*",
+                "template_body": "<settings/>",
+            })),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    assert_eq!(made.json["platform"], true);
+    let lab = made.json["id"].as_str().unwrap().to_string();
+    let dup = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/config-templates",
+            Some(json!({"name": "snom-lab", "vendor": "snom", "template_body": "x"})),
+        )
+        .await;
+    assert_eq!(dup.status, StatusCode::CONFLICT, "{}", dup.text);
+    let seen = app
+        .admin_in(
+            app.tenant_b,
+            Method::GET,
+            &format!("/api/v1/config-templates/{lab}"),
+            None,
+        )
+        .await;
+    assert_eq!(seen.status, StatusCode::OK, "{}", seen.text);
+
+    let own = app
+        .admin(
+            Method::POST,
+            "/api/v1/config-templates",
+            Some(json!({"name": "ours", "vendor": "snom", "template_body": "x"})),
+        )
+        .await;
+    assert_eq!(own.status, StatusCode::CREATED, "{}", own.text);
+    let refused = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/phone-models",
+            Some(json!({"vendor": "snom", "name": "D799", "template_id": own.json["id"]})),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.text);
+    let model = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/phone-models",
+            Some(json!({"vendor": "snom", "name": "D799", "template_id": lab})),
+        )
+        .await;
+    assert_eq!(model.status, StatusCode::CREATED, "{}", model.text);
+    let model_id = model.json["id"].as_str().unwrap().to_string();
+
+    let in_use = app
+        .admin(
+            Method::DELETE,
+            &format!("/api/v1/system/config-templates/{lab}"),
+            None,
+        )
+        .await;
+    assert_eq!(in_use.status, StatusCode::CONFLICT, "{}", in_use.text);
+    let unnamed = app
+        .admin(
+            Method::DELETE,
+            &format!("/api/v1/system/phone-models/{model_id}"),
+            None,
+        )
+        .await;
+    assert_eq!(unnamed.status, StatusCode::NO_CONTENT, "{}", unnamed.text);
+    let deleted = app
+        .admin(
+            Method::DELETE,
+            &format!("/api/v1/system/config-templates/{lab}"),
+            None,
+        )
+        .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.text);
 
     app.finish().await;
 }

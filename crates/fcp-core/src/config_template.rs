@@ -73,7 +73,17 @@ impl PhoneVendor {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConfigTemplate {
     pub id: crate::ConfigTemplateId,
-    pub tenant_id: TenantId,
+    /// `None`: the platform's, offered to every tenant
+    /// (`docs/PHONE_MODELS.md` §3.4).
+    pub tenant_id: Option<TenantId>,
+    /// A tenant's copy of a platform template, which it sees in place of
+    /// the platform's. Deleting the copy restores the platform's.
+    #[serde(default)]
+    pub overrides: Option<crate::ConfigTemplateId>,
+    /// The built-in starter a platform template was seeded from (its
+    /// vendor), followed by later releases while nobody has edited it.
+    #[serde(default)]
+    pub builtin: Option<String>,
     pub name: String,
     pub vendor: PhoneVendor,
     /// Model pattern for matching (e.g., "T4*" for Yealink T4x series)
@@ -173,8 +183,77 @@ pub fn pick_template_by_names<'a>(
     templates
         .iter()
         .filter_map(|t| score(t).map(|s| (s, t)))
-        .max_by(|(a, ta), (b, tb)| a.cmp(b).then_with(|| tb.name.cmp(&ta.name)))
+        .max_by(|(a, ta), (b, tb)| {
+            // At a tie a tenant's own before the platform's, then by name.
+            a.cmp(b)
+                .then(ta.tenant_id.is_some().cmp(&tb.tenant_id.is_some()))
+                .then_with(|| tb.name.cmp(&ta.name))
+        })
         .map(|(_, t)| t)
+}
+
+impl ConfigTemplate {
+    /// The platform's, not a tenant's.
+    pub fn is_platform(&self) -> bool {
+        self.tenant_id.is_none()
+    }
+
+    /// A tenant may read it: its own, or the platform's.
+    pub fn visible_to(&self, tenant: &TenantId) -> bool {
+        self.tenant_id.as_ref().is_none_or(|t| t == tenant)
+    }
+
+    /// Named by `id`: its own, or the platform template it overrides, so a
+    /// device naming a platform template gets the tenant's copy.
+    pub fn answers_to(&self, id: &str) -> bool {
+        self.id.to_string() == id || self.overrides.as_ref().is_some_and(|o| o.to_string() == id)
+    }
+}
+
+/// The templates a tenant has (`docs/PHONE_MODELS.md` §3.4): its own, then
+/// the platform's it has not overridden.
+pub fn templates_for_tenant(
+    platform: Vec<ConfigTemplate>,
+    own: Vec<ConfigTemplate>,
+) -> Vec<ConfigTemplate> {
+    let overridden: std::collections::HashSet<String> = own
+        .iter()
+        .filter_map(|t| t.overrides.as_ref().map(|o| o.to_string()))
+        .collect();
+    let mut all = own;
+    all.extend(
+        platform
+            .into_iter()
+            .filter(|t| !overridden.contains(&t.id.to_string())),
+    );
+    all
+}
+
+/// The platform template seeded from a built-in starter.
+pub fn builtin_platform_template(b: &BuiltinTemplate) -> ConfigTemplate {
+    let now = std::time::SystemTime::now();
+    ConfigTemplate {
+        id: crate::ConfigTemplateId::from_uuid(builtin_template_uuid(b.vendor)),
+        tenant_id: None,
+        overrides: None,
+        builtin: Some(b.vendor.to_string()),
+        name: b.name.to_string(),
+        vendor: b.vendor,
+        model_pattern: b.model_pattern.map(str::to_string),
+        template_body: b.body.to_string(),
+        description: Some(b.description.to_string()),
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+/// A starter's platform template id, the same in every deployment.
+fn builtin_template_uuid(vendor: PhoneVendor) -> uuid::Uuid {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(format!("fcp-builtin-template:{vendor}").as_bytes());
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    uuid::Builder::from_random_bytes(bytes).into_uuid()
 }
 
 // ---- Rendering ----
@@ -806,7 +885,9 @@ mod tests {
     fn template(name: &str, vendor: PhoneVendor, pattern: Option<&str>) -> ConfigTemplate {
         ConfigTemplate {
             id: crate::ConfigTemplateId::new(),
-            tenant_id: TenantId::new(),
+            tenant_id: Some(TenantId::new()),
+            overrides: None,
+            builtin: None,
             name: name.into(),
             vendor,
             model_pattern: pattern.map(String::from),

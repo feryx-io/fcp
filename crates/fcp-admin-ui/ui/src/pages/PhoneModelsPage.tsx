@@ -40,6 +40,12 @@ export function PhoneModelsPage() {
     enabled: platformAdmin && scope === 'platform',
   })
   const { data: templates = [] } = useQuery({ queryKey: ['config-templates'], queryFn: configTemplates.list })
+  // A platform model names a platform template (docs/PHONE_MODELS.md §3.4).
+  const { data: platformTemplates = [] } = useQuery({
+    queryKey: ['config-templates', 'platform'],
+    queryFn: configTemplates.platform.list,
+    enabled: platformAdmin && scope === 'platform',
+  })
   const refresh = () => {
     setError(null)
     queryClient.invalidateQueries({ queryKey: ['phone-models'] })
@@ -60,8 +66,11 @@ export function PhoneModelsPage() {
   const restore = useMutation({ mutationFn: phoneModels.restore, onSuccess: refresh, onError: fail })
 
   const rows = (scope === 'platform' ? platform : catalog).filter((m) => vendor === ALL || m.vendor === vendor)
+  // A tenant's copy answers for the platform template it stands in for.
   const templateName = (id?: string | null) =>
-    id ? templates.find((t) => t.id === id)?.name ?? id : null
+    id
+      ? (scope === 'platform' ? platformTemplates : templates).find((t) => t.id === id || t.overrides === id)?.name ?? id
+      : null
 
   return (
     <div className="space-y-6">
@@ -209,7 +218,7 @@ export function PhoneModelsPage() {
         <ModelDialog
           scope={editing.scope}
           model={editing.model}
-          templates={templates}
+          templates={editing.scope === 'platform' ? platformTemplates : templates}
           onClose={() => setEditing(null)}
           onSaved={() => { setEditing(null); refresh() }}
         />
@@ -266,7 +275,7 @@ function ModelDialog({
         video,
         sidecar,
         discontinued,
-        template_id: scope === 'tenant' && template !== AUTOMATIC ? template : null,
+        template_id: template !== AUTOMATIC ? template : null,
       }
       if (scope === 'platform') {
         return model ? phoneModels.platform.update(model.id, body) : phoneModels.platform.create(body)
@@ -325,7 +334,7 @@ function ModelDialog({
               <Label htmlFor="pm-keys">Line keys</Label>
               <Input id="pm-keys" type="number" min={1} max={255} value={lineKeys} onChange={(e) => setLineKeys(e.target.value)} />
             </div>
-            {scope === 'tenant' && (
+            {(
               <div className="space-y-1">
                 <Label htmlFor="pm-template">Template</Label>
                 <Select value={template} onValueChange={setTemplate}>

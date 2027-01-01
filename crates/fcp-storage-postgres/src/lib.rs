@@ -823,6 +823,17 @@ impl PostgresStorage {
             Err(e) => tracing::warn!(error = %e, "Could not create CDR partitions"),
         }
 
+        // The starters as platform templates (docs/PHONE_MODELS.md §3.4).
+        // Not fatal: a tenant's own templates still serve its phones.
+        match self.seed_builtin_templates().await {
+            Ok(0) => {}
+            Ok(n) => info!(
+                templates = n,
+                "Seeded the built-in starters as platform templates"
+            ),
+            Err(e) => tracing::warn!(error = %e, "Could not seed the built-in starter templates"),
+        }
+
         if let Some((kek, previous, provider)) = keys {
             if self.encryption.get().is_none() {
                 let state = EncryptionState::load(
@@ -4917,8 +4928,8 @@ impl fcp_core::storage::ConfigTemplateStore for PostgresStorage {
         id: &fcp_core::ConfigTemplateId,
     ) -> Result<Option<fcp_core::config_template::ConfigTemplate>> {
         let row = sqlx::query(
-            "SELECT id, tenant_id, name, vendor, model_pattern, template_body, description,
-                    created_at, updated_at
+            "SELECT id, tenant_id, overrides, builtin, name, vendor, model_pattern, template_body,
+                    description, created_at, updated_at
              FROM config_templates
              WHERE id = $1",
         )
@@ -4937,8 +4948,8 @@ impl fcp_core::storage::ConfigTemplateStore for PostgresStorage {
         tenant_id: &TenantId,
     ) -> Result<Vec<fcp_core::config_template::ConfigTemplate>> {
         let rows = sqlx::query(
-            "SELECT id, tenant_id, name, vendor, model_pattern, template_body, description,
-                    created_at, updated_at
+            "SELECT id, tenant_id, overrides, builtin, name, vendor, model_pattern, template_body,
+                    description, created_at, updated_at
              FROM config_templates
              WHERE tenant_id = $1
              ORDER BY name",
@@ -4955,14 +4966,16 @@ impl fcp_core::storage::ConfigTemplateStore for PostgresStorage {
         template: fcp_core::config_template::ConfigTemplate,
     ) -> Result<()> {
         let id = template.id.to_string();
-        let tenant_id = template.tenant_id.to_string();
+        let tenant_id = template.tenant_id.map(|t| t.to_string());
+        let overrides = template.overrides.map(|t| t.to_string());
         let vendor = template.vendor.to_string();
         let created_at = system_time_to_datetime(template.created_at);
         let updated_at = system_time_to_datetime(template.updated_at);
 
+        // Its tenant, what it overrides and its starter never change.
         sqlx::query(
-            "INSERT INTO config_templates (id, tenant_id, name, vendor, model_pattern, template_body, description, created_at, updated_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            "INSERT INTO config_templates (id, tenant_id, name, vendor, model_pattern, template_body, description, created_at, updated_at, overrides, builtin)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
              ON CONFLICT(id) DO UPDATE SET
                  name = EXCLUDED.name,
                  vendor = EXCLUDED.vendor,
@@ -4980,6 +4993,8 @@ impl fcp_core::storage::ConfigTemplateStore for PostgresStorage {
         .bind(&template.description)
         .bind(created_at)
         .bind(updated_at)
+        .bind(&overrides)
+        .bind(&template.builtin)
         .execute(self.writes())
         .await?;
 
@@ -4992,6 +5007,100 @@ impl fcp_core::storage::ConfigTemplateStore for PostgresStorage {
             .execute(self.writes())
             .await?;
         Ok(())
+    }
+
+    async fn list_platform_config_templates(
+        &self,
+    ) -> Result<Vec<fcp_core::config_template::ConfigTemplate>> {
+        let rows = sqlx::query(
+            "SELECT id, tenant_id, overrides, builtin, name, vendor, model_pattern, template_body,
+                    description, created_at, updated_at
+             FROM config_templates
+             WHERE tenant_id IS NULL
+             ORDER BY name",
+        )
+        .fetch_all(self.reads())
+        .await?;
+        rows.into_iter().map(row_to_config_template).collect()
+    }
+
+    async fn count_config_template_uses(&self, id: &fcp_core::ConfigTemplateId) -> Result<u64> {
+        let n: i64 = sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM devices WHERE config_template_id = $1)
+                  + (SELECT count(*) FROM phone_models WHERE template_id = $1)",
+        )
+        .bind(id.to_string())
+        .fetch_one(self.writes())
+        .await?;
+        Ok(n as u64)
+    }
+
+    async fn rename_config_template_uses(
+        &self,
+        tenant_id: &TenantId,
+        from: &fcp_core::ConfigTemplateId,
+        to: &fcp_core::ConfigTemplateId,
+    ) -> Result<u64> {
+        let mut tx = self.writes().begin().await?;
+        let devices = sqlx::query(
+            "UPDATE devices SET config_template_id = $3, updated_at = now()
+             WHERE tenant_id = $1 AND config_template_id = $2",
+        )
+        .bind(tenant_id.to_string())
+        .bind(from.to_string())
+        .bind(to.to_string())
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        let models = sqlx::query(
+            "UPDATE phone_models SET template_id = $3, updated_at = now()
+             WHERE tenant_id = $1 AND template_id = $2",
+        )
+        .bind(tenant_id.to_string())
+        .bind(from.to_string())
+        .bind(to.to_string())
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        tx.commit().await?;
+        Ok(devices + models)
+    }
+}
+
+impl PostgresStorage {
+    /// The built-in starters as platform templates (`docs/PHONE_MODELS.md`
+    /// §3.4): made when missing, and brought up to this release's body
+    /// while nobody has edited them since they were last seeded.
+    async fn seed_builtin_templates(&self) -> Result<u32> {
+        let mut changed = 0;
+        for b in fcp_core::config_template::builtin_templates() {
+            let t = fcp_core::config_template::builtin_platform_template(b);
+            let done = sqlx::query(
+                "INSERT INTO config_templates
+                     (id, tenant_id, name, vendor, model_pattern, template_body, description,
+                      builtin, builtin_body, created_at, updated_at)
+                 VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $5, now(), now())
+                 ON CONFLICT (builtin) WHERE builtin IS NOT NULL DO UPDATE SET
+                     template_body = EXCLUDED.template_body,
+                     model_pattern = EXCLUDED.model_pattern,
+                     description = EXCLUDED.description,
+                     builtin_body = EXCLUDED.builtin_body,
+                     updated_at = now()
+                 WHERE config_templates.template_body = config_templates.builtin_body
+                   AND config_templates.builtin_body IS DISTINCT FROM EXCLUDED.builtin_body",
+            )
+            .bind(t.id.to_string())
+            .bind(&t.name)
+            .bind(t.vendor.to_string())
+            .bind(&t.model_pattern)
+            .bind(&t.template_body)
+            .bind(&t.description)
+            .bind(&t.builtin)
+            .execute(&self.primary)
+            .await?;
+            changed += done.rows_affected() as u32;
+        }
+        Ok(changed)
     }
 }
 
@@ -5682,7 +5791,14 @@ fn row_to_config_template(
 ) -> Result<fcp_core::config_template::ConfigTemplate> {
     use sqlx::Row;
     let id = fcp_core::ConfigTemplateId::from_str(&row.get::<String, _>("id"))?;
-    let tenant_id = TenantId::from_str(&row.get::<String, _>("tenant_id"))?;
+    let tenant_id = row
+        .get::<Option<String>, _>("tenant_id")
+        .map(|t| TenantId::from_str(&t))
+        .transpose()?;
+    let overrides = row
+        .get::<Option<String>, _>("overrides")
+        .map(|t| fcp_core::ConfigTemplateId::from_str(&t))
+        .transpose()?;
     let vendor_str: String = row.get("vendor");
     let vendor: fcp_core::config_template::PhoneVendor = vendor_str
         .parse()
@@ -5693,6 +5809,8 @@ fn row_to_config_template(
     Ok(fcp_core::config_template::ConfigTemplate {
         id,
         tenant_id,
+        overrides,
+        builtin: row.get("builtin"),
         name: row.get("name"),
         vendor,
         model_pattern: row.get("model_pattern"),

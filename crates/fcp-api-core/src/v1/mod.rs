@@ -626,6 +626,19 @@ pub fn router() -> Router<ApiState> {
                 .put(phone_models::update_platform)
                 .delete(phone_models::delete_platform),
         )
+        .route(
+            "/system/config-templates",
+            get(config_templates::list_platform).post(config_templates::create_platform),
+        )
+        .route(
+            "/system/config-templates/:id",
+            axum::routing::patch(config_templates::update_platform)
+                .delete(config_templates::delete_platform),
+        )
+        .route(
+            "/system/config-templates/:id/reset",
+            post(config_templates::reset_platform),
+        )
         // docs/SNMP.md §3.
         .route(
             "/system/snmp/destinations",
@@ -1324,6 +1337,10 @@ pub fn router() -> Router<ApiState> {
         .route(
             "/config-templates/preview",
             axum::routing::post(config_templates::preview_template),
+        )
+        .route(
+            "/config-templates/:id/copy",
+            axum::routing::post(config_templates::copy_platform_template),
         )
         .route(
             "/config-templates/:id/resync",

@@ -94,9 +94,24 @@ menu, shows them; a phone that cannot get its file can be told why.
 
 ## 5. Templates
 
-A device's configuration is its template rendered. Templates are a
-tenant's own (`/api/v1/config-templates`, the **Phone templates** page),
-started from a vendor's starter or written from scratch.
+A device's configuration is its template rendered. Templates are the
+platform's or a tenant's own (`/api/v1/config-templates`, the **Phone
+templates** page). The platform's, the vendors' starters among them, are
+every tenant's: a tenant reads them, and copies one to change it. Its copy
+stands in for the platform's for that tenant alone, for a device that
+names the platform's and for the pick by pattern alike, and deleting the
+copy (**Restore**) gives the tenant the platform's again, moving the
+devices and models that named the copy back to it
+(`POST /api/v1/config-templates/{id}/copy`). At a tie in the pick below, a
+tenant's own template comes before the platform's, so a tenant that copied
+a starter before the platform had them keeps its copy.
+
+A platform administrator keeps the platform's at
+`/api/v1/system/config-templates` (the page's **The platform** view):
+`GET` and `POST`, `PATCH` and `DELETE …/{id}` (refused while a device or
+phone model names it; tenants' copies become their own), and
+`POST …/{id}/reset` for a starter. A change reaches every tenant without a
+copy at once.
 
 ### Which template a phone gets
 
@@ -236,9 +251,12 @@ in the copy) to get the lamp.
 
 ### Starters
 
-`GET /api/v1/config-templates/library` lists them and
-`POST /api/v1/config-templates/library/{vendor}` copies one into the
-tenant's templates:
+They are platform templates, seeded when the store starts (migration
+213) and offered to every tenant. A starter nobody has changed is brought
+up to each release's; one a platform administrator changed is left as it
+is until reset. `GET /api/v1/config-templates/library` lists the release's
+and `POST /api/v1/config-templates/library/{vendor}` copies the platform's
+starter into the tenant, as **Copy to edit** does:
 
 | Starter | Pattern | Writes |
 |---|---|---|
@@ -249,7 +267,10 @@ tenant's templates:
 | `fanvil-starter` | any | lines with the domain and DSS keys (check them against the model's guide) |
 | `snom-starter` | `D*` | identities in the domain through the outbound proxy, the shared line, NTP, `setting_server`, function keys |
 
-They are starters: copy one, then edit it for the deployment.
+They are starters: copy one, then edit it for the deployment. Until the
+platform's templates reach sites (`docs/PHONE_MODELS.md` phase M4), a site
+has the tenant's own templates and copies alone, a copy there as the
+site's own.
 
 ### `[api.provisioning]`
 

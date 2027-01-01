@@ -49,7 +49,16 @@ fn checked_body(body: &str) -> Result<(), ApiError> {
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct ConfigTemplateResponse {
     pub id: String,
-    pub tenant_id: String,
+    /// Unset for a platform template (`docs/PHONE_MODELS.md` §3.4).
+    pub tenant_id: Option<String>,
+    /// The platform's, offered to every tenant: read-only to a tenant,
+    /// which copies it to change it.
+    pub platform: bool,
+    /// For a tenant's copy, the platform template it stands in for.
+    /// Deleting the copy restores the platform's.
+    pub overrides: Option<String>,
+    /// For a platform template seeded from a built-in starter, its vendor.
+    pub builtin: Option<String>,
     pub name: String,
     pub vendor: String,
     pub model_pattern: Option<String>,
@@ -67,7 +76,10 @@ impl From<ConfigTemplate> for ConfigTemplateResponse {
     fn from(t: ConfigTemplate) -> Self {
         Self {
             id: t.id.to_string(),
-            tenant_id: t.tenant_id.to_string(),
+            platform: t.tenant_id.is_none(),
+            tenant_id: t.tenant_id.map(|t| t.to_string()),
+            overrides: t.overrides.map(|o| o.to_string()),
+            builtin: t.builtin,
             name: t.name,
             vendor: t.vendor.to_string(),
             model_pattern: t.model_pattern,
@@ -121,8 +133,9 @@ pub async fn list_config_templates(
     let storage = require_storage!(state);
     let template_store = require_template_store(storage)?;
 
+    // Its own, then the platform's it has not copied.
     let templates = template_store
-        .list_config_templates(&tenant.0)
+        .templates_for_tenant(&tenant.0)
         .await
         .map_err(|e| ApiError::Internal(format!("Failed to list config templates: {}", e)))?;
 
@@ -168,7 +181,7 @@ pub async fn get_config_template(
         .map_err(|e| ApiError::Internal(format!("Failed to get config template: {}", e)))?
         .ok_or_else(|| ApiError::NotFound(format!("Config template {} not found", id)))?;
 
-    if template.tenant_id != tenant.0 {
+    if !template.visible_to(&tenant.0) {
         return Err(ApiError::NotFound(format!(
             "Config template {} not found",
             id
@@ -209,7 +222,9 @@ pub async fn create_config_template(
     let now = SystemTime::now();
     let template = ConfigTemplate {
         id: ConfigTemplateId::new(),
-        tenant_id: tenant.0,
+        tenant_id: Some(tenant.0),
+        overrides: None,
+        builtin: None,
         name: req.name,
         vendor,
         model_pattern: req.model_pattern.and_then(non_empty),
@@ -268,12 +283,7 @@ pub async fn update_config_template(
         .map_err(|e| ApiError::Internal(format!("Failed to get config template: {}", e)))?
         .ok_or_else(|| ApiError::NotFound(format!("Config template {} not found", id)))?;
 
-    if template.tenant_id != tenant.0 {
-        return Err(ApiError::NotFound(format!(
-            "Config template {} not found",
-            id
-        )));
-    }
+    own_template(&template, &tenant.0)?;
 
     if let Some(name) = req.name {
         template.name = name;
@@ -341,11 +351,21 @@ pub async fn delete_config_template(
         .map_err(|e| ApiError::Internal(format!("Failed to get config template: {}", e)))?
         .ok_or_else(|| ApiError::NotFound(format!("Config template {} not found", id)))?;
 
-    if template.tenant_id != tenant.0 {
-        return Err(ApiError::NotFound(format!(
-            "Config template {} not found",
-            id
-        )));
+    own_template(&template, &tenant.0)?;
+
+    // A copy's devices and models go back to the platform's template it
+    // stood in for: deleting it is Restore.
+    if let Some(platform) = template.overrides {
+        let moved = template_store
+            .rename_config_template_uses(&tenant.0, &id, &platform)
+            .await
+            .map_err(|e| ApiError::Internal(format!("Failed to restore: {e}")))?;
+        template_store
+            .delete_config_template(&id)
+            .await
+            .map_err(|e| ApiError::Internal(format!("Failed to delete config template: {}", e)))?;
+        info!(template_id = %id, %platform, moved, "Restored a platform template");
+        return Ok(StatusCode::NO_CONTENT);
     }
 
     // A phone that names the template would be given nothing at its next
@@ -451,46 +471,414 @@ pub async fn instantiate_library_template(
             ApiError::NotFound(format!("No built-in starter template for vendor {vendor}"))
         })?;
 
-    // Never overwrite a tenant's (possibly customized) copy: the tenant copy
-    // owns the name once instantiated.
-    let existing = template_store
-        .list_config_templates(&tenant.0)
+    // The starter as the platform keeps it, copied as an override; where
+    // the platform has none (a store that seeds nothing), the release's.
+    let platform = template_store
+        .list_platform_config_templates()
         .await
-        .map_err(|e| ApiError::Internal(format!("Failed to list config templates: {}", e)))?;
-    if existing.iter().any(|t| t.name == builtin.name) {
-        return Err(ApiError::Conflict(format!(
-            "Template '{}' already exists for this tenant; edit or delete it instead",
-            builtin.name
-        )));
-    }
-
-    let now = SystemTime::now();
-    let template = ConfigTemplate {
-        id: ConfigTemplateId::new(),
-        tenant_id: tenant.0,
-        name: builtin.name.to_string(),
-        vendor,
-        model_pattern: builtin.model_pattern.map(str::to_string),
-        template_body: builtin.body.to_string(),
-        description: Some(builtin.description.to_string()),
-        created_at: now,
-        updated_at: now,
-    };
-
-    template_store
-        .put_config_template(template.clone())
-        .await
-        .map_err(|e| ApiError::Internal(format!("Failed to create config template: {}", e)))?;
-
+        .map_err(|e| ApiError::Internal(format!("Failed to list config templates: {}", e)))?
+        .into_iter()
+        .find(|t| t.builtin.as_deref() == Some(vendor.to_string().as_str()))
+        .unwrap_or_else(|| {
+            let mut t = fcp_core::config_template::builtin_platform_template(builtin);
+            t.id = ConfigTemplateId::new();
+            t
+        });
+    let template = copy_for_tenant(template_store.as_ref(), &tenant.0, &platform).await?;
     info!(
         "Instantiated built-in {} starter template as {} for tenant {}",
-        vendor, template.id, template.tenant_id
+        vendor, template.id, tenant.0
     );
 
     Ok((
         StatusCode::CREATED,
         Json(ConfigTemplateResponse::from(template)),
     ))
+}
+
+/// A 404 for another tenant's template, a 403 for the platform's.
+fn own_template(template: &ConfigTemplate, tenant: &fcp_core::TenantId) -> Result<(), ApiError> {
+    match template.tenant_id {
+        Some(t) if t == *tenant => Ok(()),
+        None => Err(ApiError::Forbidden(format!(
+            "Config template {} is the platform's: copy it to change it",
+            template.id
+        ))),
+        Some(_) => Err(ApiError::NotFound(format!(
+            "Config template {} not found",
+            template.id
+        ))),
+    }
+}
+
+/// The tenant's copy of a template, under its name; a copy of a platform
+/// template overrides it. A 409 when the tenant has a copy already or a
+/// template of that name.
+async fn copy_for_tenant(
+    store: &dyn fcp_core::storage::ConfigTemplateStore,
+    tenant: &fcp_core::TenantId,
+    source: &ConfigTemplate,
+) -> Result<ConfigTemplate, ApiError> {
+    let own = store
+        .list_config_templates(tenant)
+        .await
+        .map_err(|e| ApiError::Internal(format!("Failed to list config templates: {}", e)))?;
+    if let Some(copy) = own.iter().find(|t| t.overrides == Some(source.id)) {
+        return Err(ApiError::Conflict(format!(
+            "The tenant has a copy of '{}' already ({}); edit it, or delete it to restore the platform's",
+            source.name, copy.id
+        )));
+    }
+    if own.iter().any(|t| t.name == source.name) {
+        return Err(ApiError::Conflict(format!(
+            "Template '{}' already exists for this tenant; edit or delete it instead",
+            source.name
+        )));
+    }
+    let now = SystemTime::now();
+    let template = ConfigTemplate {
+        id: ConfigTemplateId::new(),
+        tenant_id: Some(*tenant),
+        overrides: source.is_platform().then_some(source.id),
+        builtin: None,
+        name: source.name.clone(),
+        vendor: source.vendor,
+        model_pattern: source.model_pattern.clone(),
+        template_body: source.template_body.clone(),
+        description: source.description.clone(),
+        created_at: now,
+        updated_at: now,
+    };
+    store
+        .put_config_template(template.clone())
+        .await
+        .map_err(|e| ApiError::Internal(format!("Failed to create config template: {}", e)))?;
+    Ok(template)
+}
+
+/// POST /api/v1/config-templates/:id/copy — the tenant's own copy of a
+/// platform template, which its phones get in its place until the copy is
+/// deleted (`docs/PHONE_MODELS.md` §3.4).
+#[utoipa::path(
+    post,
+    path = "/api/v1/config-templates/{id}/copy",
+    tag = "config_templates",
+    operation_id = "config_templates_copy",
+    params(("id" = String, Path)),
+    responses(
+        (status = 201, description = "OK", body = ConfigTemplateResponse),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn copy_platform_template(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    tenant: crate::auth::TenantContext,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    crate::auth::check_permission(&identity, Permission::DeviceCreate, state.deployment_mode)?;
+    let storage = require_storage!(state);
+    let template_store = require_template_store(storage)?;
+    let id = ConfigTemplateId::from_str(&id)
+        .map_err(|e| ApiError::BadRequest(format!("Invalid config template ID: {}", e)))?;
+    let source = template_store
+        .get_config_template(&id)
+        .await
+        .map_err(|e| ApiError::Internal(format!("Failed to get config template: {}", e)))?
+        .filter(|t| t.visible_to(&tenant.0))
+        .ok_or_else(|| ApiError::NotFound(format!("Config template {} not found", id)))?;
+    if !source.is_platform() {
+        return Err(ApiError::BadRequest(format!(
+            "Config template {id} is the tenant's own already"
+        )));
+    }
+    let template = copy_for_tenant(template_store.as_ref(), &tenant.0, &source).await?;
+    info!(template_id = %template.id, overrides = %id, "Copied a platform template");
+    Ok((
+        StatusCode::CREATED,
+        Json(ConfigTemplateResponse::from(template)),
+    ))
+}
+
+// ---- The platform's templates (`docs/PHONE_MODELS.md` §3.4, §4) ----
+
+fn require_platform(identity: &AuthIdentity) -> Result<(), ApiError> {
+    if identity.is_platform_admin() {
+        Ok(())
+    } else {
+        Err(ApiError::Forbidden("Platform admin access required".into()))
+    }
+}
+
+async fn platform_template(
+    store: &dyn fcp_core::storage::ConfigTemplateStore,
+    id: &str,
+) -> Result<ConfigTemplate, ApiError> {
+    let id = ConfigTemplateId::from_str(id)
+        .map_err(|e| ApiError::BadRequest(format!("Invalid config template ID: {}", e)))?;
+    store
+        .get_config_template(&id)
+        .await
+        .map_err(|e| ApiError::Internal(format!("Failed to get config template: {}", e)))?
+        .filter(ConfigTemplate::is_platform)
+        .ok_or_else(|| ApiError::NotFound(format!("Platform template {} not found", id)))
+}
+
+/// GET /api/v1/system/config-templates — the platform's templates.
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/config-templates",
+    tag = "config_templates",
+    operation_id = "config_templates_list_platform",
+    params(crate::page::PageQuery),
+    responses(
+        (status = 200, description = "OK", body = crate::page::Page<ConfigTemplateResponse>),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn list_platform(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    axum::extract::Query(page): axum::extract::Query<crate::page::PageQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_platform(&identity)?;
+    let storage = require_storage!(state);
+    let store = require_template_store(storage)?;
+    let templates = store
+        .list_platform_config_templates()
+        .await
+        .map_err(|e| ApiError::Internal(format!("Failed to list config templates: {}", e)))?;
+    let response: Vec<ConfigTemplateResponse> = templates.into_iter().map(Into::into).collect();
+    Ok(Json(crate::page::paginate(
+        response,
+        &page,
+        crate::page::Order::Ascending,
+        |r| format!("{}/{}", r.name, r.id),
+    )?))
+}
+
+/// POST /api/v1/system/config-templates — a platform template, offered to
+/// every tenant at once.
+#[utoipa::path(
+    post,
+    path = "/api/v1/system/config-templates",
+    tag = "config_templates",
+    operation_id = "config_templates_create_platform",
+    request_body = CreateConfigTemplateRequest,
+    responses(
+        (status = 201, description = "OK", body = ConfigTemplateResponse),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn create_platform(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Json(req): Json<CreateConfigTemplateRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_platform(&identity)?;
+    let storage = require_storage!(state);
+    let store = require_template_store(storage)?;
+    let vendor: PhoneVendor = req
+        .vendor
+        .parse()
+        .map_err(|e: String| ApiError::BadRequest(e))?;
+    checked_body(&req.template_body)?;
+    let name = req.name.trim().to_string();
+    if name.is_empty() {
+        return Err(ApiError::BadRequest("name: required".into()));
+    }
+    let existing = store
+        .list_platform_config_templates()
+        .await
+        .map_err(|e| ApiError::Internal(format!("Failed to list config templates: {}", e)))?;
+    if existing.iter().any(|t| t.name == name) {
+        return Err(ApiError::Conflict(format!(
+            "The platform has a template named '{name}' already"
+        )));
+    }
+    let now = SystemTime::now();
+    let template = ConfigTemplate {
+        id: ConfigTemplateId::new(),
+        tenant_id: None,
+        overrides: None,
+        builtin: None,
+        name,
+        vendor,
+        model_pattern: req.model_pattern.and_then(non_empty),
+        template_body: req.template_body,
+        description: req.description,
+        created_at: now,
+        updated_at: now,
+    };
+    store
+        .put_config_template(template.clone())
+        .await
+        .map_err(|e| ApiError::Internal(format!("Failed to create config template: {}", e)))?;
+    info!(template_id = %template.id, "Created a platform template");
+    Ok((
+        StatusCode::CREATED,
+        Json(ConfigTemplateResponse::from(template)),
+    ))
+}
+
+/// PATCH /api/v1/system/config-templates/:id — change a platform template
+/// for every tenant without a copy. A starter changed here is no longer
+/// brought up to later releases' starter until it is reset.
+#[utoipa::path(
+    patch,
+    path = "/api/v1/system/config-templates/{id}",
+    tag = "config_templates",
+    operation_id = "config_templates_update_platform",
+    params(("id" = String, Path)),
+    request_body = UpdateConfigTemplateRequest,
+    responses(
+        (status = 200, description = "OK", body = ConfigTemplateResponse),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn update_platform(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Path(id): Path<String>,
+    Json(req): Json<UpdateConfigTemplateRequest>,
+) -> Result<Json<ConfigTemplateResponse>, ApiError> {
+    require_platform(&identity)?;
+    let storage = require_storage!(state);
+    let store = require_template_store(storage)?;
+    let mut template = platform_template(store.as_ref(), &id).await?;
+    if let Some(name) = req.name.map(|n| n.trim().to_string()) {
+        if name.is_empty() {
+            return Err(ApiError::BadRequest("name: required".into()));
+        }
+        let taken = store
+            .list_platform_config_templates()
+            .await
+            .map_err(|e| ApiError::Internal(format!("Failed to list config templates: {}", e)))?
+            .iter()
+            .any(|t| t.name == name && t.id != template.id);
+        if taken {
+            return Err(ApiError::Conflict(format!(
+                "The platform has a template named '{name}' already"
+            )));
+        }
+        template.name = name;
+    }
+    if let Some(vendor_str) = req.vendor {
+        template.vendor = vendor_str
+            .parse()
+            .map_err(|e: String| ApiError::BadRequest(e))?;
+    }
+    if let Some(pattern) = req.model_pattern {
+        template.model_pattern = non_empty(pattern);
+    }
+    if let Some(body) = req.template_body {
+        checked_body(&body)?;
+        template.template_body = body;
+    }
+    if req.description.is_some() {
+        template.description = req.description;
+    }
+    template.updated_at = SystemTime::now();
+    store
+        .put_config_template(template.clone())
+        .await
+        .map_err(|e| ApiError::Internal(format!("Failed to update config template: {}", e)))?;
+    info!(template_id = %template.id, "Updated a platform template");
+    Ok(Json(template.into()))
+}
+
+/// POST /api/v1/system/config-templates/:id/reset — a starter put back to
+/// this release's, and brought up to later releases' again.
+#[utoipa::path(
+    post,
+    path = "/api/v1/system/config-templates/{id}/reset",
+    tag = "config_templates",
+    operation_id = "config_templates_reset_platform",
+    params(("id" = String, Path)),
+    responses(
+        (status = 200, description = "OK", body = ConfigTemplateResponse),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn reset_platform(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Path(id): Path<String>,
+) -> Result<Json<ConfigTemplateResponse>, ApiError> {
+    require_platform(&identity)?;
+    let storage = require_storage!(state);
+    let store = require_template_store(storage)?;
+    let mut template = platform_template(store.as_ref(), &id).await?;
+    let builtin = template
+        .builtin
+        .as_deref()
+        .and_then(|v| v.parse::<PhoneVendor>().ok())
+        .and_then(|v| {
+            fcp_core::config_template::builtin_templates()
+                .iter()
+                .find(|b| b.vendor == v)
+        })
+        .ok_or_else(|| {
+            ApiError::BadRequest(format!("Config template {id} is no built-in starter"))
+        })?;
+    let release = fcp_core::config_template::builtin_platform_template(builtin);
+    template.name = release.name;
+    template.vendor = release.vendor;
+    template.model_pattern = release.model_pattern;
+    template.template_body = release.template_body;
+    template.description = release.description;
+    template.updated_at = SystemTime::now();
+    store
+        .put_config_template(template.clone())
+        .await
+        .map_err(|e| ApiError::Internal(format!("Failed to update config template: {}", e)))?;
+    info!(template_id = %template.id, "Reset a starter to this release's");
+    Ok(Json(template.into()))
+}
+
+/// DELETE /api/v1/system/config-templates/:id — a platform template no
+/// device or model names. Tenants' copies of it become their own. A
+/// built-in starter is kept.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/system/config-templates/{id}",
+    tag = "config_templates",
+    operation_id = "config_templates_delete_platform",
+    params(("id" = String, Path)),
+    responses(
+        (status = 204, description = "Done"),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn delete_platform(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_platform(&identity)?;
+    let storage = require_storage!(state);
+    let store = require_template_store(storage)?;
+    let template = platform_template(store.as_ref(), &id).await?;
+    if template.builtin.is_some() {
+        return Err(ApiError::Conflict(
+            "a built-in starter is kept: edit it, or reset it to this release's".into(),
+        ));
+    }
+    let uses = store
+        .count_config_template_uses(&template.id)
+        .await
+        .map_err(|e| ApiError::Internal(format!("Failed to count uses: {e}")))?;
+    if uses > 0 {
+        return Err(ApiError::Conflict(format!(
+            "{uses} devices and phone models name this template; give them another first"
+        )));
+    }
+    store
+        .delete_config_template(&template.id)
+        .await
+        .map_err(|e| ApiError::Internal(format!("Failed to delete config template: {}", e)))?;
+    info!(template_id = %template.id, "Deleted a platform template");
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// A template body to try against sample values.
@@ -584,7 +972,7 @@ pub async fn resync_template(
         .get_config_template(&id)
         .await
         .map_err(|e| ApiError::Internal(format!("Failed to get config template: {}", e)))?
-        .filter(|t| t.tenant_id == tenant.0)
+        .filter(|t| t.visible_to(&tenant.0))
         .ok_or_else(|| ApiError::NotFound(format!("Config template {} not found", id)))?;
     let hint = fcp_core::provisioning::PhoneIdentity::default();
     let (mut devices, mut sent) = (0, 0);

@@ -210,7 +210,8 @@ fn refuse_clash(m: &PhoneModel, others: &[PhoneModel]) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// A 400 unless `template_id` is one of the tenant's templates.
+/// A 400 unless `template_id` is one of the tenant's templates or the
+/// platform's.
 async fn tenant_template(
     state: &ApiState,
     tenant: &TenantId,
@@ -626,13 +627,37 @@ async fn check_platform_names(
     refuse_clash(m, &others)
 }
 
-fn no_platform_template(template_id: &Option<String>) -> Result<(), ApiError> {
-    if blank(template_id.clone()).is_some() {
-        return Err(ApiError::BadRequest(
-            "a platform model names no template yet: templates are each tenant's, so a tenant names one in its override".into(),
-        ));
+/// A 400 unless `template_id` is a platform template: a platform model is
+/// every tenant's, so it names a template every tenant has
+/// (`docs/PHONE_MODELS.md` §3.4). A tenant with a copy of it gets the copy.
+async fn platform_template(
+    state: &ApiState,
+    template_id: Option<String>,
+) -> Result<Option<String>, ApiError> {
+    let Some(id) = template_id else {
+        return Ok(None);
+    };
+    let templates = state
+        .storage
+        .as_ref()
+        .and_then(|s| s.config_template_store())
+        .ok_or_else(|| ApiError::Internal("Config template store not configured".to_string()))?;
+    let parsed: fcp_core::ConfigTemplateId = id
+        .parse()
+        .map_err(|e| ApiError::BadRequest(format!("Invalid config template ID: {e}")))?;
+    match templates
+        .get_config_template(&parsed)
+        .await
+        .map_err(internal)?
+    {
+        Some(t) if t.is_platform() => Ok(Some(t.id.to_string())),
+        Some(_) => Err(ApiError::BadRequest(format!(
+            "template_id: {id} is a tenant's template; a platform model names a platform template"
+        ))),
+        None => Err(ApiError::BadRequest(format!(
+            "template_id: config template {id} not found"
+        ))),
     }
-    Ok(())
 }
 
 /// GET /api/v1/system/phone-models — the platform's models.
@@ -720,10 +745,11 @@ pub async fn create_platform(
     Json(req): Json<PhoneModelRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     require_platform(&identity)?;
-    no_platform_template(&req.template_id)?;
+    let template = platform_template(&state, blank(req.template_id.clone())).await?;
     let store = store(&state)?;
     let mut m = PhoneModel::new(None, PhoneVendor::Generic, "");
     apply(&mut m, req)?;
+    m.template_id = template;
     check_platform_names(store, &m).await?;
     store.put_phone_model(&m).await.map_err(internal)?;
     Ok((StatusCode::CREATED, Json(PhoneModelView::platform(m, 0))))
@@ -750,11 +776,12 @@ pub async fn update_platform(
     Json(req): Json<PhoneModelRequest>,
 ) -> Result<Json<PhoneModelView>, ApiError> {
     require_platform(&identity)?;
-    no_platform_template(&req.template_id)?;
+    let template = platform_template(&state, blank(req.template_id.clone())).await?;
     let store = store(&state)?;
     let mut m = platform_model(store, &id).await?;
     let vendor = m.vendor;
     apply(&mut m, req)?;
+    m.template_id = template;
     let n = store
         .count_devices_with_phone_model(&id)
         .await

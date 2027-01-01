@@ -188,7 +188,7 @@ impl ModelContext {
         };
         let templates = match storage.config_template_store() {
             Some(store) => store
-                .list_config_templates(tenant_id)
+                .templates_for_tenant(tenant_id)
                 .await
                 .map_err(internal)?,
             None => Vec::new(),
@@ -510,7 +510,8 @@ pub(crate) async fn validate_config_template_for_tenant(
         .ok_or_else(|| {
             ApiError::BadRequest(format!("Config template {} not found", template_id))
         })?;
-    if &template.tenant_id != tenant_id {
+    // The tenant's own or the platform's (`docs/PHONE_MODELS.md` §3.4).
+    if !template.visible_to(tenant_id) {
         return Err(ApiError::BadRequest(format!(
             "Config template {} is not in the authenticated tenant",
             template_id
