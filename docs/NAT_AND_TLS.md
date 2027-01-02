@@ -300,7 +300,8 @@ ALG on and off, and the VVX over TLS.
 ### Phase T2: TLS by default (fcp)
 - `/me/softphone`'s transport-bearing outbound proxy and CA; `tls` the
   default with a certificate; SDES over UDP answered plain.
-- Templates: TLS, SRTP, keepalive and CA per vendor.
+- Templates: TLS, SRTP, keepalive and CA per vendor. T2c moved to
+  `docs/PROVISIONING_TRANSPORT.md` phase P2 (2027-01-02).
 - D8 `setup.sh`; `docs/PROVISIONING.md`, `docs/SINGLE-NODE-SETUP.md` and
   the compose README.
 - Split in three (agreed 2026-12-29): T2a what an app is told, T2b SDES
@@ -351,7 +352,8 @@ Anvil and the VVX, ALG on and off, UDP and TLS.
 - ICE, STUN or TURN for SIP phones (§1). TURN over 443 for Anvil on a
   network that blocks UDP is a later project.
 - A per-device or per-tenant transport: one default, templates and
-  `/me/softphone` following it.
+  `/me/softphone` following it. Designed since as
+  `docs/PROVISIONING_TRANSPORT.md`, which takes over T2c.
 - Anchoring early media or UPDATE's SDP (both pass through today; seen
   in the survey, separate).
 

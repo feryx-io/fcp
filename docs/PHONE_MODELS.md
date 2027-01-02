@@ -252,4 +252,4 @@ All eight were agreed on their recommendations on 2027-01-01.
    over UDP while the apps use TLS. Recommended: leave it platform-wide in
    this project. Make it a per-tenant choice in a follow-up, since TLS also
    needs the phone to trust the server's certificate, which varies by
-   model and firmware.
+   model and firmware. Designed as `docs/PROVISIONING_TRANSPORT.md`.
