@@ -1,6 +1,6 @@
 # The transport a phone is told
 
-Status: designed 2027-01-02, not yet agreed. It follows `docs/PHONE_MODELS.md`
+Status: designed 2027-01-02, agreed 2027-01-02 on every recommendation. It follows `docs/PHONE_MODELS.md`
 question 8 and takes over phase T2c of `docs/NAT_AND_TLS.md` (templates with
 TLS, SRTP, keepalive and the CA), which was planned and never done.
 
