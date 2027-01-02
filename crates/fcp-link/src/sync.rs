@@ -76,6 +76,7 @@ pub async fn open_site(database_url: &str, max_connections: u32) -> Result<SiteS
         .with_config_template_store(
             storage.clone() as Arc<dyn fcp_core::storage::ConfigTemplateStore>
         )
+        .with_phone_model_store(storage.clone() as Arc<dyn fcp_core::phone_model::PhoneModelStore>)
         .with_identity_store(storage.clone() as Arc<dyn fcp_core::identity::IdentityStore>)
         .with_offboarding_store(storage.clone() as Arc<dyn fcp_core::offboarding::OffboardingStore>)
         .with_group_store(storage.clone() as Arc<dyn fcp_core::group::GroupStore>)
@@ -625,6 +626,15 @@ impl Syncer {
                     .context("no config template store")?;
                 templates.put_config_template(parse!()).await?
             }
+            // The platform's catalog and the tenant's (docs/PHONE_MODELS.md
+            // §6), as the cloud keeps them.
+            "phone_models" => {
+                let models = storage
+                    .phone_model_store()
+                    .context("no phone model store")?;
+                let model: fcp_core::phone_model::PhoneModel = parse!();
+                models.put_phone_model(&model).await?
+            }
             "conference_meetings" => storage.put_meeting(parse!()).await?,
             "locations" => storage.put_location(parse!()).await?,
             "emergency_networks" => {
@@ -886,6 +896,12 @@ impl Syncer {
                     .config_template_store()
                     .context("no config template store")?;
                 templates.delete_config_template(&id!()).await?
+            }
+            "phone_models" => {
+                let models = storage
+                    .phone_model_store()
+                    .context("no phone model store")?;
+                models.delete_phone_model(id).await?;
             }
             "conference_meetings" => storage.delete_meeting(&id!()).await?,
             "locations" => storage.delete_location(&id!()).await?,

@@ -85,6 +85,12 @@ pub const SYNCED_RESOURCES: &[&str] = &[
     // A site's SNMP destinations are made at the cloud on the site's page
     // (docs/SNMP.md §2.8); a test trap is the site's own.
     "system/snmp/destinations",
+    // The phone model catalog and the platform's templates
+    // (docs/PHONE_MODELS.md §6); a tenant's templates are under
+    // `config-templates`.
+    "phone-models",
+    "system/phone-models",
+    "system/config-templates",
 ];
 
 /// Whether `path` (relative to the v1 root, no leading slash) is a synced

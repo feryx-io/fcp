@@ -178,3 +178,103 @@ async fn every_synced_table_journals_its_puts_and_deletes_in_order() {
     .await
     .unwrap();
 }
+
+/// The platform's phone models and templates journal under every tenant
+/// with a site, a tenant's own under the tenant alone
+/// (docs/PHONE_MODELS.md §6, phase M4).
+#[tokio::test]
+async fn platform_rows_journal_under_every_tenant_with_a_site() {
+    use fcp_core::phone_model::{PhoneModel, PhoneModelStore};
+    use fcp_core::storage::ConfigTemplateStore;
+    let Ok(admin_url) = std::env::var("FCP_TEST_DATABASE_URL") else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping the sync journal test");
+        return;
+    };
+    let name = format!("fcp_test_{}", uuid::Uuid::new_v4().simple());
+    let mut admin = PgConnection::connect(&admin_url).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
+        .execute(&mut admin)
+        .await
+        .unwrap();
+    let url = swap_database(&admin_url, &name);
+    let storage = PostgresStorage::new(PostgresConfig {
+        connection_string: url.clone(),
+        max_connections: 2,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+
+    let (with_site, without) = (TenantId::new(), TenantId::new());
+    for (id, n) in [(with_site, "sited"), (without, "cloud-only")] {
+        let mut t = Tenant::new(n.to_string());
+        t.id = id;
+        storage.put_tenant(t).await.unwrap();
+    }
+    let mut conn = PgConnection::connect(&url).await.unwrap();
+    sqlx::query(
+        "INSERT INTO sites (id, tenant_id, name, status, created_at, updated_at, site_json)
+         VALUES ('site-1', $1, 'Branch', 'active', now(), now(), '{}')",
+    )
+    .bind(with_site.to_string())
+    .execute(&mut conn)
+    .await
+    .unwrap();
+
+    let platform = PhoneModel::new(None, fcp_core::config_template::PhoneVendor::Snom, "D999");
+    storage.put_phone_model(&platform).await.unwrap();
+    let own = PhoneModel::new(
+        Some(without),
+        fcp_core::config_template::PhoneVendor::Snom,
+        "D998",
+    );
+    storage.put_phone_model(&own).await.unwrap();
+    let starter = storage
+        .list_platform_config_templates()
+        .await
+        .unwrap()
+        .into_iter()
+        .next()
+        .expect("the starters are seeded");
+    let mut edited = starter.clone();
+    edited.description = Some("edited".into());
+    storage.put_config_template(edited).await.unwrap();
+    storage.delete_phone_model(&platform.id).await.unwrap();
+
+    let shape = |entries: Vec<fcp_core::sync::JournalEntry>| -> Vec<(String, String, SyncOp)> {
+        entries
+            .into_iter()
+            .filter(|e| e.table != "tenants")
+            .map(|e| (e.table, e.row_id, e.op))
+            .collect()
+    };
+    assert_eq!(
+        shape(storage.journal_after(&with_site, 0, 100).await.unwrap()),
+        vec![
+            ("phone_models".to_string(), platform.id.clone(), SyncOp::Put),
+            (
+                "config_templates".to_string(),
+                starter.id.to_string(),
+                SyncOp::Put
+            ),
+            (
+                "phone_models".to_string(),
+                platform.id.clone(),
+                SyncOp::Delete
+            ),
+        ]
+    );
+    assert_eq!(
+        shape(storage.journal_after(&without, 0, 100).await.unwrap()),
+        vec![("phone_models".to_string(), own.id.clone(), SyncOp::Put)]
+    );
+
+    conn.close().await.ok();
+    drop(storage);
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DROP DATABASE {name} WITH (FORCE)"
+    )))
+    .execute(&mut admin)
+    .await
+    .unwrap();
+}

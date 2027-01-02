@@ -1449,10 +1449,22 @@ async fn slice_of(state: &LinkState, tenant: &TenantId) -> Result<Vec<SyncItem>>
             items.push(item("prompts", &p.id, &p)?);
         }
     }
+    // The platform's before the tenant's, whose copies name them
+    // (docs/PHONE_MODELS.md §6).
     if let Some(templates) = storage.config_template_store() {
+        for c in templates.list_platform_config_templates().await? {
+            items.push(item("config_templates", &c.id, &c)?);
+        }
         for c in templates.list_config_templates(tenant).await? {
-            let id = c.id;
-            items.push(item("config_templates", &id, &for_site(c))?);
+            items.push(item("config_templates", &c.id, &c)?);
+        }
+    }
+    if let Some(models) = storage.phone_model_store() {
+        for m in models.list_platform_phone_models().await? {
+            items.push(item("phone_models", &m.id, &m)?);
+        }
+        for m in models.list_tenant_phone_models(tenant).await? {
+            items.push(item("phone_models", &m.id, &m)?);
         }
     }
     for m in storage.list_meetings(tenant).await? {
@@ -1718,10 +1730,20 @@ async fn object_now(
         },
         "config_templates" => match (storage.config_template_store(), id.parse()) {
             (Some(templates), Ok(id)) => match templates.get_config_template(&id).await? {
-                Some(t) if t.tenant_id == Some(*tenant) => Some(serde_json::to_value(for_site(t))?),
+                Some(t) if t.visible_to(tenant) => Some(serde_json::to_value(t)?),
                 _ => None,
             },
             _ => None,
+        },
+        // The platform's and the tenant's (docs/PHONE_MODELS.md §6).
+        "phone_models" => match storage.phone_model_store() {
+            Some(models) => match models.get_phone_model(id).await? {
+                Some(m) if m.tenant_id.is_none_or(|t| t == *tenant) => {
+                    Some(serde_json::to_value(&m)?)
+                }
+                _ => None,
+            },
+            None => None,
         },
         "conference_meetings" => match id.parse() {
             Ok(id) => same_tenant!(storage.get_meeting(&id).await?),
@@ -2169,14 +2191,4 @@ pub fn ca_dir(config: &LinkConfig) -> PathBuf {
 /// harmlessly.
 pub fn ensure_crypto_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
-}
-
-/// A tenant's template as a site keeps it: the platform's templates reach
-/// sites in phase M4 (`docs/PHONE_MODELS.md` §6), so until then a copy is
-/// the site's plain template, not an override of one it lacks.
-fn for_site(
-    mut t: fcp_core::config_template::ConfigTemplate,
-) -> fcp_core::config_template::ConfigTemplate {
-    t.overrides = None;
-    t
 }
